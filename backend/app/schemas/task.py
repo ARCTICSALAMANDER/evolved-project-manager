@@ -4,6 +4,7 @@ from typing import Literal
 
 
 TaskStatus = Literal["not_started", "in_progress", "review", "completed"]
+TaskSource = Literal["team", "assistant"]
 
 
 class TaskCreate(BaseModel):
@@ -13,6 +14,7 @@ class TaskCreate(BaseModel):
     commit_url: str | None = None
     task_executor: int | None = None
     deadline: datetime | None = None
+    source: TaskSource = "team"
 
     model_config = ConfigDict(extra="forbid")
 

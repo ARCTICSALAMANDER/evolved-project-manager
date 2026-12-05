@@ -14,7 +14,8 @@ async def create_task(task_create: TaskCreate, project_id: int, db: AsyncSession
     status_code, result = await create_tsk(
         db, task_create.name, project_id, user_id, task_create.description,
         task_create.status, task_create.commit_url, task_create.task_executor,
-        task_create.deadline)
+        task_create.deadline,
+        task_create.source)
     if status_code != 201:
         raise HTTPException(status_code=status_code, detail=result)
 

@@ -1,6 +1,6 @@
 from app.schemas.project import ProjectUpdate
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import delete, insert, select, update
+from sqlalchemy import delete, insert, or_, select, update
 from .schema import users_table, projects_table, tasks_table, refresh_tokens_table, project_members_table
 from .tools import check_user_access_to_project, does_user_exist, does_project_exist, does_username_exist, does_project_name_exist, does_task_exist, is_task_in_the_project, is_user_project_admin
 import datetime
@@ -139,6 +139,50 @@ async def get_user_projects(session: AsyncSession, user_id: int):
         return (404, "User not found", tuple())
 
 
+async def list_accessible_projects(session: AsyncSession, user_id: int) -> list[dict]:
+    is_member = (
+        select(project_members_table.c.id)
+        .where(
+            project_members_table.c.project_id == projects_table.c.project_id,
+            project_members_table.c.user_id == user_id,
+        )
+        .exists()
+    )
+    stmt = (
+        select(
+            projects_table.c.project_id,
+            projects_table.c.name,
+            projects_table.c.description,
+            projects_table.c.repository_url,
+            projects_table.c.is_public,
+            projects_table.c.created_at,
+            projects_table.c.user_id,
+            is_member.label("is_member"),
+        )
+        .where(
+            or_(
+                projects_table.c.user_id == user_id,
+                is_member,
+                projects_table.c.is_public.is_(True),
+            )
+        )
+        .order_by(projects_table.c.created_at.desc(), projects_table.c.project_id.desc())
+    )
+    rows = (await session.execute(stmt)).mappings().all()
+    return [
+        {
+            "project_id": row["project_id"],
+            "name": row["name"],
+            "description": row["description"],
+            "repository_url": row["repository_url"] if row["user_id"] == user_id or row["is_member"] else None,
+            "is_public": row["is_public"],
+            "created_at": row["created_at"],
+            "owner_id": row["user_id"],
+        }
+        for row in rows
+    ]
+
+
 async def check_username(session: AsyncSession, username: str) -> bool:
     stmt = select(users_table.c.id).where(users_table.c.username == username)
     res = await session.execute(stmt)
@@ -156,6 +200,8 @@ async def create_project(session: AsyncSession, project_name: str, user_id: int,
 
     if not await does_user_exist(session, user_id):
         return False, 0
+    if await does_project_name_exist(session, project_name):
+        return False, "Project name already exists"
 
     stmt = insert(projects_table).values(
         name=project_name,
@@ -256,11 +302,13 @@ async def update_project_data(session: AsyncSession, project_update: ProjectUpda
         return (400, "Project name cannot be null")
 
     if project_update.name is not None:
-        stmt = select(projects_table.c.project_id).where(
-            (projects_table.c.project_id != project_id) &
-            (projects_table.c.name == project_update.name))
-        res = await session.scalar(stmt)
-        if res is not None:
+        duplicate_name = await session.scalar(
+            select(projects_table.c.project_id).where(
+                projects_table.c.name == project_update.name,
+                projects_table.c.project_id != project_id,
+            )
+        )
+        if duplicate_name is not None:
             return (409, "Project name already exists")
 
     values_dict = {
@@ -285,6 +333,78 @@ async def is_user_project_member(session: AsyncSession, project_id: int, member_
     res = res.first()
 
     return res is not None
+
+
+async def get_project_members(session: AsyncSession, project_id: int, user_id: int) -> tuple[int, str, list[dict]]:
+    if not await does_project_exist(session, project_id):
+        return (404, "Project not found", [])
+
+    if not await check_user_access_to_project(session, project_id, user_id):
+        return (403, "You don't have access to this project", [])
+
+    owner_query = (
+        select(
+            users_table.c.id.label("user_id"),
+            users_table.c.username,
+            users_table.c.email,
+            users_table.c.tech_stack,
+        )
+        .join(projects_table, projects_table.c.user_id == users_table.c.id)
+        .where(projects_table.c.project_id == project_id)
+    )
+    owner = (await session.execute(owner_query)).mappings().first()
+    if owner is None:
+        return (404, "Project not found", [])
+    is_owner = await is_user_project_admin(session, project_id, user_id)
+    member_query = (
+        select(
+            users_table.c.id.label("user_id"),
+            users_table.c.username,
+            users_table.c.email,
+            users_table.c.tech_stack,
+            project_members_table.c.is_active,
+        )
+        .join(project_members_table, project_members_table.c.user_id == users_table.c.id)
+        .where(project_members_table.c.project_id == project_id)
+        .order_by(users_table.c.username)
+    )
+    rows = (await session.execute(member_query)).mappings().all()
+    members = [{
+        "user_id": owner["user_id"],
+        "username": owner["username"],
+        "email": owner["email"] if is_owner or owner["user_id"] == user_id else None,
+        "tech_stack": owner["tech_stack"] or [],
+        "is_active": True,
+        "is_owner": True,
+    }]
+    members.extend({
+        "user_id": row["user_id"],
+        "username": row["username"],
+        "email": row["email"] if is_owner or row["user_id"] == user_id else None,
+        "tech_stack": row["tech_stack"] or [],
+        "is_active": row["is_active"],
+        "is_owner": False,
+    } for row in rows)
+    return (200, "OK", members)
+
+
+async def add_member_by_email(session: AsyncSession, project_id: int, owner_id: int, email: str) -> tuple[int, str]:
+    if not await does_project_exist(session, project_id):
+        return (404, "Project not found")
+    if not await is_user_project_admin(session, project_id, owner_id):
+        return (403, "Only the creator can add members to this project")
+
+    member_id = await session.scalar(select(users_table.c.id).where(
+        users_table.c.email.ilike(email.strip())
+    ))
+    if member_id is None:
+        return (404, "No user is registered with this email")
+    project_owner_id = await session.scalar(
+        select(projects_table.c.user_id).where(projects_table.c.project_id == project_id)
+    )
+    if member_id == project_owner_id:
+        return (409, "Project owner is already a team member")
+    return await add_member_to_project(session, project_id, owner_id, member_id)
 
 
 async def add_member_to_project(session: AsyncSession, project_id: int, user_id: int, member_id: int) -> tuple[int, str]:
@@ -331,8 +451,45 @@ async def remove_project_member(session: AsyncSession, member_id: int, project_i
     stmt = delete(project_members_table).where((project_members_table.c.user_id == member_id) & (
         project_members_table.c.project_id == project_id))
     await session.execute(stmt)
+    await session.execute(
+        update(tasks_table)
+        .where(
+            tasks_table.c.project_id == project_id,
+            tasks_table.c.task_executor == member_id,
+        )
+        .values(task_executor=None)
+    )
     await session.commit()
 
+    return (200, "OK")
+
+
+async def update_project_member_availability(
+    session: AsyncSession,
+    member_id: int,
+    project_id: int,
+    user_id: int,
+    is_active: bool,
+) -> tuple[int, str]:
+    if not await does_project_exist(session, project_id):
+        return (404, "Project not found")
+
+    if not await is_user_project_admin(session, project_id, user_id):
+        return (403, "Only the creator can update member availability")
+
+    stmt = (
+        update(project_members_table)
+        .where(
+            project_members_table.c.project_id == project_id,
+            project_members_table.c.user_id == member_id,
+        )
+        .values(is_active=is_active)
+    )
+    result = await session.execute(stmt)
+    if result.rowcount == 0:
+        return (404, "Project member not found")
+
+    await session.commit()
     return (200, "OK")
 
 
@@ -345,6 +502,7 @@ async def get_tasks_in_project(session: AsyncSession, project_id: int, user_id: 
                 tasks_table.c.task_description,
                 tasks_table.c.task_executor,
                 tasks_table.c.status,
+                tasks_table.c.source,
                 tasks_table.c.commit_url,
                 tasks_table.c.deadline,
                 tasks_table.c.x_coord,
@@ -359,6 +517,7 @@ async def get_tasks_in_project(session: AsyncSession, project_id: int, user_id: 
                     "description": row["task_description"],
                     "task_executor": row["task_executor"],
                     "status": row["status"],
+                    "source": row["source"],
                     "commit_url": row["commit_url"],
                     "deadline": row["deadline"],
                     "x_coord": row["x_coord"],
@@ -378,7 +537,8 @@ async def create_task(session: AsyncSession, task_name: str, project_id: int, us
                       task_status: str = "not_started",
                       commit_url: str | None = None,
                       task_executor: int | None = None,
-                      deadline: datetime.datetime | None = None):
+                      deadline: datetime.datetime | None = None,
+                      source: str = "team"):
     if not await does_project_exist(session, project_id):
         return (404, "Project not found")
 
@@ -404,6 +564,7 @@ async def create_task(session: AsyncSession, task_name: str, project_id: int, us
                                       status=task_status,
                                       commit_url=commit_url,
                                       deadline=deadline,
+                                      source=source,
                                       project_id=project_id).returning(tasks_table.c.task_id)
     task_id = await session.scalar(stmt)
     await session.commit()
@@ -430,6 +591,7 @@ async def get_task_info(session: AsyncSession, project_id: int, task_id: int, us
                   tasks_table.c.task_description,
                   tasks_table.c.task_executor,
                   tasks_table.c.status,
+                  tasks_table.c.source,
                   tasks_table.c.commit_url,
                   tasks_table.c.deadline,
                   tasks_table.c.x_coord,
@@ -444,6 +606,7 @@ async def get_task_info(session: AsyncSession, project_id: int, task_id: int, us
         "description": task_info["task_description"],
         "task_executor": task_info["task_executor"],
         "status": task_info["status"],
+        "source": task_info["source"],
         "commit_url": task_info["commit_url"],
         "deadline": task_info["deadline"],
         "x_coord": task_info["x_coord"],

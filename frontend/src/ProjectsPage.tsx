@@ -2,12 +2,15 @@ import { ArrowRight, FolderKanban, Plus } from 'lucide-react'
 import './ProjectsPage.css'
 
 export type ProjectSummary = {
+  id: number
   name: string
   short: string
   color: string
   progress: number
   description?: string
-  isSample?: boolean
+  isPublic: boolean
+  taskCount: number
+  memberCount: number
 }
 
 type Props = {
@@ -38,6 +41,7 @@ function ProjectsPage({ projects, onCreateProject, onOpenWorkflow }: Props) {
               </div>
               <h2>{project.name}</h2>
               <p>{project.description || 'Plan work, organize tasks, and collaborate with your team.'}</p>
+              <span className="projects-page-meta">{project.taskCount} {project.taskCount === 1 ? 'task' : 'tasks'} · {project.memberCount} {project.memberCount === 1 ? 'member' : 'members'}</span>
               <div className="projects-page-progress">
                 <div><span>Progress</span><strong>{project.progress}%</strong></div>
                 <div className="progress-track"><span className={project.color} style={{ width: `${project.progress}%` }} /></div>

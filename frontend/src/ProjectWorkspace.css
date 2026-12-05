@@ -4,6 +4,28 @@
   padding-bottom: 12px;
 }
 
+.project-loading {
+  padding: 14px;
+  border: 1px solid #eeedf2;
+  border-radius: 8px;
+  color: #8d8997;
+  background: #fff;
+  font-size: 9px;
+}
+
+.member-invite-help {
+  margin: 0;
+  color: #9996a3;
+  font-size: 8px;
+  line-height: 1.5;
+}
+
+.unassigned-actions {
+  display: flex;
+  flex: 0 0 auto;
+  gap: 7px;
+}
+
 .project-page-heading {
   display: grid;
   gap: 14px;
@@ -514,7 +536,7 @@
 
 .matrix-task-footer select {
   width: 100%;
-  max-width: 106px;
+  max-width: 94px;
   min-width: 0;
   padding: 3px 4px;
   border: 1px solid #efedf3;
@@ -522,6 +544,14 @@
   color: #777481;
   background: #fbfafc;
   font-size: 7px;
+}
+
+.matrix-task-footer .matrix-assignee-select {
+  max-width: 82px;
+}
+
+.matrix-task-footer .matrix-status-select {
+  max-width: 75px;
 }
 
 .matrix-task-compact {
@@ -809,11 +839,12 @@
 }
 
 .modal-icon {
-  display: grid;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   width: 31px;
   height: 31px;
   flex: 0 0 auto;
-  place-items: center;
   border-radius: 9px;
   color: #7458c6;
   background: #f0ecfc;
@@ -1051,6 +1082,25 @@
 .availability-toggle:hover { border-color: #d8d0ec; color: #684db5; }
 .remove-member-button { width: 27px; padding: 0; color: #a09eaa; }
 .remove-member-button:hover { border-color: #f1d4ce; color: #b14d43; background: #fff8f6; }
+.availability-toggle:disabled,
+.remove-member-button:disabled { cursor: not-allowed; opacity: 0.5; }
+
+.project-form textarea {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 9px 10px;
+  border: 1px solid #e6e4eb;
+  border-radius: 7px;
+  outline: 0;
+  color: #514e5a;
+  background: #fff;
+  font: inherit;
+  font-size: 9px;
+  resize: vertical;
+}
+
+.project-form textarea:focus { border-color: #9078dc; box-shadow: 0 0 0 3px #9078dc20; }
+.project-form textarea::placeholder { color: #b2b0ba; }
 
 .add-team-from-modal { margin-top: 13px; }
 
@@ -1112,7 +1162,7 @@
   .matrix-legend { flex-direction: column; align-items: flex-start; gap: 5px; }
   .unassigned-panel { padding: 12px; }
   .unassigned-heading { align-items: flex-start; flex-direction: column; }
-  .unassigned-heading > .project-primary-button { align-self: flex-end; }
+  .unassigned-actions { align-self: flex-end; }
   .stack-strip { align-items: flex-start; flex-direction: column; }
   .stack-chips { justify-content: flex-start; }
   .project-modal-backdrop { align-items: end; padding: 12px; }

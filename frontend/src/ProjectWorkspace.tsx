@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent } from 'react'
+import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import {
   ArrowLeft,
   Bot,
@@ -18,6 +18,19 @@ import {
   X,
 } from 'lucide-react'
 import './ProjectWorkspace.css'
+import type { ProjectSummary } from './ProjectsPage'
+import {
+  addProjectMember,
+  createProjectTask,
+  getProjectMembers,
+  getProjectTasks,
+  removeProjectMember,
+  updateProject,
+  updateProjectMember,
+  updateProjectTask,
+  type ApiProjectMember,
+  type ApiTask,
+} from './api'
 
 type Status = 'not_started' | 'in_progress' | 'review' | 'completed'
 type Member = {
@@ -28,6 +41,7 @@ type Member = {
   color: string
   active: boolean
   stack: string[]
+  isOwner: boolean
 }
 type BoardTask = {
   id: number
@@ -39,29 +53,13 @@ type BoardTask = {
 }
 type PreviewTask = { id: number; title: string; description: string }
 type ShortcutId = 'assistant' | 'add-member' | 'manage-team' | 'settings'
+type WorkspaceModal = 'assistant' | 'add-member' | 'manage-team' | 'settings' | 'shortcuts' | 'add-idea'
 
 const statusInfo: { id: Status; label: string; color: string }[] = [
   { id: 'not_started', label: 'Not started', color: 'todo' },
   { id: 'in_progress', label: 'In progress', color: 'doing' },
   { id: 'review', label: 'Waiting for review', color: 'review' },
   { id: 'completed', label: 'Completed', color: 'complete' },
-]
-
-const initialMembers: Member[] = [
-  { id: 1, name: 'Alex Morgan', role: 'Project lead', initials: 'AM', color: 'lilac', active: true, stack: ['React', 'TypeScript', 'Figma'] },
-  { id: 2, name: 'Jamie Lee', role: 'Frontend developer', initials: 'JL', color: 'blue', active: true, stack: ['React', 'CSS', 'Accessibility'] },
-  { id: 3, name: 'Sam Kim', role: 'Product designer', initials: 'SK', color: 'mint', active: true, stack: ['Figma', 'Research', 'Prototyping'] },
-  { id: 4, name: 'Riley Davis', role: 'Backend developer', initials: 'RD', color: 'peach', active: true, stack: ['Python', 'FastAPI', 'PostgreSQL'] },
-]
-
-const initialTasks: BoardTask[] = [
-  { id: 11, title: 'Create responsive navigation', description: 'Build and validate the primary navigation across desktop and mobile breakpoints.', status: 'in_progress', assigneeId: 2, source: 'team' },
-  { id: 12, title: 'Audit current page hierarchy', description: 'Review the existing information architecture and identify content gaps.', status: 'not_started', assigneeId: 1, source: 'team' },
-  { id: 13, title: 'Explore visual direction', description: 'Prepare two visual directions for the redesigned landing page.', status: 'review', assigneeId: 3, source: 'team' },
-  { id: 14, title: 'Document API requirements', description: 'Agree on the data required by the new project workspace.', status: 'completed', assigneeId: 4, source: 'team' },
-  { id: 15, title: 'Map key user journeys', description: 'Map the core paths through the current website.', status: 'completed', assigneeId: 3, source: 'team' },
-  { id: 16, title: 'Set up the design tokens', description: 'Create a shared color, type, and spacing foundation.', status: 'not_started', assigneeId: null, source: 'team' },
-  { id: 17, title: 'Plan mobile navigation states', description: 'Define the menu states and interactions for small screens.', status: 'not_started', assigneeId: null, source: 'team' },
 ]
 
 const shortcutLabels: Record<ShortcutId, string> = {
@@ -71,28 +69,102 @@ const shortcutLabels: Record<ShortcutId, string> = {
   settings: 'Project settings',
 }
 
+function mapMember(member: ApiProjectMember, index: number): Member {
+  return {
+    id: member.user_id,
+    name: member.username,
+    role: member.is_owner ? 'Project owner' : 'Project member',
+    initials: initialsFor(member.username),
+    color: ['lilac', 'blue', 'mint', 'peach'][index % 4],
+    active: member.is_active,
+    stack: member.tech_stack,
+    isOwner: member.is_owner,
+  }
+}
+
+function mapTask(task: ApiTask): BoardTask {
+  return {
+    id: task.task_id,
+    title: task.name,
+    description: task.description ?? '',
+    status: task.status,
+    assigneeId: task.task_executor,
+    source: task.source,
+  }
+}
+
 function initialsFor(name: string) {
   return name.trim().split(/\s+/).slice(0, 2).map((part) => part[0]?.toUpperCase() ?? '').join('')
 }
 
-function ProjectWorkspace({ projectName, showSampleData, onBack }: { projectName: string; showSampleData: boolean; onBack: () => void }) {
-  const [members, setMembers] = useState(showSampleData ? initialMembers : [])
-  const [tasks, setTasks] = useState(showSampleData ? initialTasks : [])
+function ProjectWorkspace({
+  projectId,
+  projectName,
+  userId,
+  project,
+  onProjectUpdated,
+  onWorkspaceChanged,
+  onBack,
+}: {
+  projectId: number
+  projectName: string
+  userId: number
+  project: ProjectSummary
+  onProjectUpdated: (project: ProjectSummary) => void
+  onWorkspaceChanged: () => void
+  onBack: () => void
+}) {
+  const [members, setMembers] = useState<Member[]>([])
+  const [tasks, setTasks] = useState<BoardTask[]>([])
+  const [loading, setLoading] = useState(true)
+  const [workspaceError, setWorkspaceError] = useState('')
   const [expandedCell, setExpandedCell] = useState<string | null>(null)
-  const [enabledShortcuts, setEnabledShortcuts] = useState<ShortcutId[]>(['assistant', 'add-member', 'manage-team'])
-  const [activeModal, setActiveModal] = useState<'assistant' | 'add-member' | 'manage-team' | 'settings' | 'shortcuts' | null>(null)
+  const [enabledShortcuts, setEnabledShortcuts] = useState<ShortcutId[]>(() => {
+    const saved = localStorage.getItem(`tailored.shortcuts.${projectId}`)
+    if (!saved) return ['assistant', 'add-member', 'manage-team']
+    try {
+      const parsed: unknown = JSON.parse(saved)
+      if (Array.isArray(parsed) && parsed.every((value) => value in shortcutLabels)) return parsed as ShortcutId[]
+    } catch {
+      localStorage.removeItem(`tailored.shortcuts.${projectId}`)
+    }
+    return ['assistant', 'add-member', 'manage-team']
+  })
+  const [activeModal, setActiveModal] = useState<WorkspaceModal | null>(null)
   const [idea, setIdea] = useState('')
   const [preview, setPreview] = useState<PreviewTask[]>([])
   const [assistantError, setAssistantError] = useState('')
   const [generating, setGenerating] = useState(false)
-  const [memberName, setMemberName] = useState('')
   const [memberEmail, setMemberEmail] = useState('')
-  const [memberStack, setMemberStack] = useState('')
+  const [ideaTitle, setIdeaTitle] = useState('')
+  const [ideaDescription, setIdeaDescription] = useState('')
   const [search, setSearch] = useState('')
   const [settingsNotice, setSettingsNotice] = useState('')
+  const [projectNameDraft, setProjectNameDraft] = useState(project.name)
+  const [projectDescriptionDraft, setProjectDescriptionDraft] = useState(project.description ?? '')
+  const [projectPublicDraft, setProjectPublicDraft] = useState(project.isPublic)
+
+  useEffect(() => {
+    localStorage.setItem(`tailored.shortcuts.${projectId}`, JSON.stringify(enabledShortcuts))
+  }, [enabledShortcuts, projectId])
+
+  useEffect(() => {
+    let active = true
+    Promise.all([getProjectMembers(projectId), getProjectTasks(projectId)]).then(([memberData, taskData]) => {
+      if (!active) return
+      setMembers(memberData.map(mapMember))
+      setTasks(taskData.map(mapTask))
+    }).catch((error: unknown) => {
+      if (active) setWorkspaceError(error instanceof Error ? error.message : 'Unable to load project workflow.')
+    }).finally(() => {
+      if (active) setLoading(false)
+    })
+    return () => { active = false }
+  }, [projectId])
 
   const activeMembers = useMemo(() => members.filter((member) => member.active), [members])
   const inactiveMembers = useMemo(() => members.filter((member) => !member.active), [members])
+  const canManageMembers = members.some((member) => member.id === userId && member.isOwner)
   const allStack = useMemo(
     () => [...new Set(activeMembers.flatMap((member) => member.stack))],
     [activeMembers],
@@ -104,41 +176,89 @@ function ProjectWorkspace({ projectName, showSampleData, onBack }: { projectName
   )
   const unassignedTasks = matchingTasks.filter((task) => task.assigneeId === null)
 
-  function updateTaskStatus(taskId: number, status: Status) {
-    setTasks((current) => current.map((task) => task.id === taskId ? { ...task, status } : task))
-  }
-
-  function assignTask(taskId: number, rawMemberId: string) {
-    const assigneeId = rawMemberId ? Number(rawMemberId) : null
-    setTasks((current) => current.map((task) => task.id === taskId ? { ...task, assigneeId } : task))
-  }
-
-  function toggleMemberActive(memberId: number) {
-    setMembers((current) => current.map((member) => member.id === memberId ? { ...member, active: !member.active } : member))
-  }
-
-  function removeMember(memberId: number) {
-    setMembers((current) => current.filter((member) => member.id !== memberId))
-    setTasks((current) => current.map((task) => task.assigneeId === memberId ? { ...task, assigneeId: null } : task))
-  }
-
-  function addMember(event: FormEvent<HTMLFormElement>) {
+  async function saveProjectSettings(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    const name = memberName.trim()
+    const name = projectNameDraft.trim()
     if (!name) return
-    const stack = memberStack.split(',').map((skill) => skill.trim()).filter(Boolean)
-    setMembers((current) => [...current, {
-      id: Date.now(),
-      name,
-      role: memberEmail.trim() || 'Project member',
-      initials: initialsFor(name),
-      color: ['lilac', 'blue', 'mint', 'peach'][members.length % 4],
-      active: true,
-      stack,
-    }])
-    setMemberName('')
+    try {
+      await updateProject(projectId, {
+        name,
+        description: projectDescriptionDraft.trim() || null,
+        is_public: projectPublicDraft,
+      })
+      onProjectUpdated({
+        ...project,
+        name,
+        description: projectDescriptionDraft.trim(),
+        isPublic: projectPublicDraft,
+      })
+      setProjectNameDraft(name)
+      setProjectDescriptionDraft(projectDescriptionDraft.trim())
+      setSettingsNotice('Project settings saved.')
+      setWorkspaceError('')
+    } catch (error) {
+      setWorkspaceError(error instanceof Error ? error.message : 'Unable to save project settings.')
+    }
+  }
+
+  async function updateTaskStatus(taskId: number, status: Status) {
+    try {
+      await updateProjectTask(projectId, taskId, { status })
+      setTasks((current) => current.map((task) => task.id === taskId ? { ...task, status } : task))
+      onWorkspaceChanged()
+    } catch (error) {
+      setWorkspaceError(error instanceof Error ? error.message : 'Unable to update task status.')
+    }
+  }
+
+  async function assignTask(taskId: number, rawMemberId: string) {
+    const assigneeId = rawMemberId ? Number(rawMemberId) : null
+    try {
+      await updateProjectTask(projectId, taskId, { task_executor: assigneeId })
+      setTasks((current) => current.map((task) => task.id === taskId ? { ...task, assigneeId } : task))
+      onWorkspaceChanged()
+    } catch (error) {
+      setWorkspaceError(error instanceof Error ? error.message : 'Unable to assign task.')
+    }
+  }
+
+  async function toggleMemberActive(member: Member) {
+    if (member.isOwner) return
+    try {
+      await updateProjectMember(projectId, member.id, !member.active)
+      setMembers((current) => current.map((item) => item.id === member.id ? { ...item, active: !item.active } : item))
+    } catch (error) {
+      setWorkspaceError(error instanceof Error ? error.message : 'Unable to update member availability.')
+    }
+  }
+
+  async function removeMember(member: Member) {
+    if (member.isOwner) return
+    try {
+      await removeProjectMember(projectId, member.id)
+      setMembers((current) => current.filter((item) => item.id !== member.id))
+      setTasks((current) => current.map((task) => task.assigneeId === member.id ? { ...task, assigneeId: null } : task))
+      onWorkspaceChanged()
+    } catch (error) {
+      setWorkspaceError(error instanceof Error ? error.message : 'Unable to remove project member.')
+    }
+  }
+
+  async function addMember(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const email = memberEmail.trim()
+    if (!email) return
+    setWorkspaceError('')
+    try {
+      await addProjectMember(projectId, email)
+      const currentMembers = await getProjectMembers(projectId)
+      setMembers(currentMembers.map(mapMember))
+      onWorkspaceChanged()
+    } catch (error) {
+      setWorkspaceError(error instanceof Error ? error.message : 'Unable to add project member.')
+      return
+    }
     setMemberEmail('')
-    setMemberStack('')
     setActiveModal(null)
   }
 
@@ -180,19 +300,55 @@ function ProjectWorkspace({ projectName, showSampleData, onBack }: { projectName
     }
   }
 
-  function addPreviewToBoard() {
-    setTasks((current) => [
-      ...preview.map((task) => ({
-        ...task,
-        status: 'not_started' as const,
-        assigneeId: null,
-        source: 'assistant' as const,
-      })),
-      ...current,
-    ])
-    setPreview([])
-    setIdea('')
-    setActiveModal(null)
+  async function addPreviewToBoard() {
+    setWorkspaceError('')
+    for (const task of preview) {
+      if (!task.title.trim()) continue
+      try {
+        await createProjectTask(projectId, {
+          name: task.title.trim(),
+          description: task.description,
+          status: 'not_started',
+          source: 'assistant',
+        })
+        setPreview((current) => current.filter((item) => item.id !== task.id))
+      } catch (error) {
+        setWorkspaceError(error instanceof Error ? error.message : 'Unable to save approved tasks.')
+        return
+      }
+    }
+    try {
+      const savedTasks = await getProjectTasks(projectId)
+      setTasks(savedTasks.map(mapTask))
+      setIdea('')
+      setActiveModal(null)
+      onWorkspaceChanged()
+    } catch (error) {
+      setWorkspaceError(error instanceof Error ? error.message : 'Tasks were saved, but the board could not be refreshed.')
+    }
+  }
+
+  async function addTeamIdea(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const title = ideaTitle.trim()
+    if (!title) return
+    try {
+      await createProjectTask(projectId, {
+        name: title,
+        description: ideaDescription.trim(),
+        status: 'not_started',
+        source: 'team',
+      })
+      const savedTasks = await getProjectTasks(projectId)
+      setTasks(savedTasks.map(mapTask))
+      setIdeaTitle('')
+      setIdeaDescription('')
+      setActiveModal(null)
+      setWorkspaceError('')
+      onWorkspaceChanged()
+    } catch (error) {
+      setWorkspaceError(error instanceof Error ? error.message : 'Unable to add idea to this project.')
+    }
   }
 
   function toggleShortcut(id: ShortcutId) {
@@ -227,9 +383,19 @@ function ProjectWorkspace({ projectName, showSampleData, onBack }: { projectName
             ? <span className={`project-person-avatar person-${member.color}`}>{member.initials}</span>
             : <span className="unassigned-label"><Users size={11} /> Unassigned</span>}
           <select
+            className="matrix-assignee-select"
+            aria-label={`Assign ${task.title}`}
+            value={task.assigneeId ?? ''}
+            onChange={(event) => void assignTask(task.id, event.target.value)}
+          >
+            <option value="">Unassigned</option>
+            {activeMembers.map((activeMember) => <option key={activeMember.id} value={activeMember.id}>{activeMember.name}</option>)}
+          </select>
+          <select
+            className="matrix-status-select"
             aria-label={`Set status for ${task.title}`}
             value={task.status}
-            onChange={(event) => updateTaskStatus(task.id, event.target.value as Status)}
+            onChange={(event) => void updateTaskStatus(task.id, event.target.value as Status)}
           >
             {statusInfo.map((status) => <option value={status.id} key={status.id}>{status.label}</option>)}
           </select>
@@ -240,6 +406,8 @@ function ProjectWorkspace({ projectName, showSampleData, onBack }: { projectName
 
   return (
     <div className="project-workspace">
+      {workspaceError && <div className="workspace-error" role="alert">{workspaceError}</div>}
+      {loading && <div className="project-loading">Loading project board…</div>}
       <div className="project-page-heading">
         <button className="project-back-link" onClick={onBack}><ArrowLeft size={15} /> Workspace overview</button>
         <div className="project-heading-main">
@@ -253,7 +421,7 @@ function ProjectWorkspace({ projectName, showSampleData, onBack }: { projectName
               {activeMembers.slice(0, 4).map((member) => <span key={member.id} className={`project-person-avatar person-${member.color}`} title={member.name}>{member.initials}</span>)}
               {activeMembers.length > 4 && <span className="project-avatar-more">+{activeMembers.length - 4}</span>}
             </div>
-            <button className="project-outline-button" onClick={() => setActiveModal('add-member')}><UserPlus size={15} /> Invite</button>
+            {canManageMembers && <button className="project-outline-button" onClick={() => setActiveModal('add-member')}><UserPlus size={15} /> Invite</button>}
           </div>
         </div>
       </div>
@@ -266,7 +434,7 @@ function ProjectWorkspace({ projectName, showSampleData, onBack }: { projectName
         <section className="shortcut-panel" aria-label="Project tools">
           <div className="shortcut-panel-title"><span>QUICK TOOLS</span><button aria-label="Customize shortcuts" onClick={() => setActiveModal('shortcuts')}><Settings2 size={14} /><span>Customize</span></button></div>
           <div className="shortcut-list">
-            {enabledShortcuts.map((id) => {
+            {enabledShortcuts.filter((id) => canManageMembers || id === 'assistant').map((id) => {
               const Icon = id === 'assistant' ? Bot : id === 'add-member' ? UserPlus : id === 'manage-team' ? Users : Settings2
               return <button className={`shortcut-button ${id === 'assistant' ? 'shortcut-ai' : ''}`} key={id} onClick={() => openShortcut(id)}><span className="shortcut-icon"><Icon size={16} /></span><span>{shortcutLabels[id]}</span><ChevronRight size={14} className="shortcut-arrow" /></button>
             })}
@@ -289,7 +457,7 @@ function ProjectWorkspace({ projectName, showSampleData, onBack }: { projectName
                 <div className="matrix-member">
                   <span className={`project-person-avatar person-${member.color}`}>{member.initials}</span>
                   <div className="matrix-member-copy"><strong>{member.name}</strong><small>{member.active ? member.role : 'Inactive'}</small></div>
-                  <button className="member-row-menu" aria-label={`Manage ${member.name}`} onClick={() => toggleMemberActive(member.id)} title={member.active ? 'Set inactive' : 'Set active'}>
+                  <button className="member-row-menu" aria-label={`${member.active ? 'Set inactive' : 'Set active'}: ${member.name}`} onClick={() => void toggleMemberActive(member)} title={member.active ? 'Set inactive' : 'Set active'} disabled={!canManageMembers || member.isOwner}>
                     {member.active ? <MoreHorizontal size={16} /> : <Check size={14} />}
                   </button>
                 </div>
@@ -306,7 +474,7 @@ function ProjectWorkspace({ projectName, showSampleData, onBack }: { projectName
                           <button className="expand-cell-button" onClick={() => setExpandedCell(isExpanded ? null : cellKey)}>{isExpanded ? <Minus size={12} /> : <Grip size={12} />}{isExpanded ? 'Collapse' : 'Expand'}</button>
                         </>
                       ) : (
-                        <button className="empty-cell-add" onClick={() => setActiveModal('assistant')}><Plus size={13} /><span>Add task</span></button>
+                        <button className="empty-cell-add" onClick={() => setActiveModal('add-idea')}><Plus size={13} /><span>Add task</span></button>
                       )}
                     </div>
                   )
@@ -324,7 +492,7 @@ function ProjectWorkspace({ projectName, showSampleData, onBack }: { projectName
             <div><h2>Unassigned ideas</h2><p>A shared space for AI-generated tasks and work waiting for an owner.</p></div>
             <span className="unassigned-count">{unassignedTasks.length}</span>
           </div>
-          <button className="project-primary-button" onClick={() => setActiveModal('assistant')}><Sparkles size={15} /> Break down an idea</button>
+          <div className="unassigned-actions"><button className="project-outline-button" onClick={() => setActiveModal('add-idea')}><Plus size={14} /> Add idea</button><button className="project-primary-button" onClick={() => setActiveModal('assistant')}><Sparkles size={15} /> Break down an idea</button></div>
         </div>
         {unassignedTasks.length ? (
           <div className="unassigned-list">
@@ -333,7 +501,7 @@ function ProjectWorkspace({ projectName, showSampleData, onBack }: { projectName
                 <div className="unassigned-task-top"><span className={`idea-source ${task.source}`}>{task.source === 'assistant' ? <Sparkles size={11} /> : <Grip size={11} />}{task.source === 'assistant' ? 'AI suggestion' : 'Team idea'}</span><button className="icon-button" aria-label={`More options for ${task.title}`}><MoreHorizontal size={16} /></button></div>
                 <strong>{task.title}</strong><p>{task.description}</p>
                 <div className="unassigned-task-actions">
-                  <select aria-label={`Assign ${task.title}`} value="" onChange={(event) => assignTask(task.id, event.target.value)}>
+                  <select aria-label={`Assign ${task.title}`} value="" onChange={(event) => void assignTask(task.id, event.target.value)}>
                     <option value="">Assign to teammate</option>
                     {activeMembers.map((member) => <option key={member.id} value={member.id}>{member.name}</option>)}
                   </select>
@@ -375,13 +543,23 @@ function ProjectWorkspace({ projectName, showSampleData, onBack }: { projectName
             </section>
           )}
 
+          {activeModal === 'add-idea' && (
+            <section className="project-modal" role="dialog" aria-modal="true" aria-labelledby="team-idea-title">
+              <div className="project-modal-heading"><div className="modal-icon"><Grip size={17} /></div><div><h2 id="team-idea-title">Add an unassigned idea</h2><p>Capture work for the team to assign and move through the workflow.</p></div><button className="icon-button" aria-label="Close" onClick={() => setActiveModal(null)}><X size={18} /></button></div>
+              <form className="project-form" onSubmit={addTeamIdea}>
+                <label htmlFor="idea-title">Task title</label><input id="idea-title" value={ideaTitle} onChange={(event) => setIdeaTitle(event.target.value)} placeholder="What needs to be done?" required />
+                <label htmlFor="idea-description">Description <span>Optional</span></label><textarea id="idea-description" value={ideaDescription} onChange={(event) => setIdeaDescription(event.target.value)} placeholder="Add helpful context..." rows={3} />
+                <div className="project-modal-actions"><button type="button" className="project-outline-button" onClick={() => setActiveModal(null)}>Cancel</button><button type="submit" className="project-primary-button"><Plus size={15} /> Add to unassigned ideas</button></div>
+              </form>
+            </section>
+          )}
+
           {activeModal === 'add-member' && (
             <section className="project-modal" role="dialog" aria-modal="true" aria-labelledby="add-member-title">
               <div className="project-modal-heading"><div className="modal-icon"><UserPlus size={17} /></div><div><h2 id="add-member-title">Add a teammate</h2><p>Invite someone to collaborate in this project.</p></div><button className="icon-button" aria-label="Close" onClick={() => setActiveModal(null)}><X size={18} /></button></div>
               <form className="project-form" onSubmit={addMember}>
-                <label htmlFor="member-name">Name</label><input id="member-name" value={memberName} onChange={(event) => setMemberName(event.target.value)} placeholder="e.g. Taylor Chen" required />
-                <label htmlFor="member-email">Email or role</label><input id="member-email" value={memberEmail} onChange={(event) => setMemberEmail(event.target.value)} placeholder="taylor@company.com" />
-                <label htmlFor="member-stack">Skills <span>comma separated</span></label><input id="member-stack" value={memberStack} onChange={(event) => setMemberStack(event.target.value)} placeholder="React, UX research, Python..." />
+                <label htmlFor="member-email">Account email</label><input id="member-email" type="email" value={memberEmail} onChange={(event) => setMemberEmail(event.target.value)} placeholder="teammate@company.com" required />
+                <p className="member-invite-help">The teammate must have an account. Their profile skills will appear on the board.</p>
                 <div className="project-modal-actions"><button type="button" className="project-outline-button" onClick={() => setActiveModal(null)}>Cancel</button><button type="submit" className="project-primary-button"><UserPlus size={15} /> Add teammate</button></div>
               </form>
             </section>
@@ -391,10 +569,10 @@ function ProjectWorkspace({ projectName, showSampleData, onBack }: { projectName
             <section className="project-modal" role="dialog" aria-modal="true" aria-labelledby="team-title">
               <div className="project-modal-heading"><div className="modal-icon"><Users size={17} /></div><div><h2 id="team-title">Manage project team</h2><p>Set availability or remove someone from this workspace.</p></div><button className="icon-button" aria-label="Close" onClick={() => setActiveModal(null)}><X size={18} /></button></div>
               <div className="team-manage-list">
-                {visibleMembers.map((member) => <div className="team-manage-row" key={member.id}><span className={`project-person-avatar person-${member.color}`}>{member.initials}</span><div><strong>{member.name}</strong><small>{member.active ? member.role : 'Inactive'}</small></div><button className="availability-toggle" onClick={() => toggleMemberActive(member.id)}>{member.active ? 'Set inactive' : 'Set active'}</button><button className="remove-member-button" aria-label={`Remove ${member.name}`} onClick={() => removeMember(member.id)}><X size={15} /></button></div>)}
+                {visibleMembers.map((member) => <div className="team-manage-row" key={member.id}><span className={`project-person-avatar person-${member.color}`}>{member.initials}</span><div><strong>{member.name}</strong><small>{member.isOwner ? 'Project owner' : member.active ? member.role : 'Inactive'}</small></div><button className="availability-toggle" disabled={!canManageMembers || member.isOwner} onClick={() => void toggleMemberActive(member)}>{member.active ? 'Set inactive' : 'Set active'}</button><button className="remove-member-button" aria-label={`Remove ${member.name}`} disabled={!canManageMembers || member.isOwner} onClick={() => void removeMember(member)}><X size={15} /></button></div>)}
                 {!members.length && <div className="unassigned-empty">No teammates added yet.</div>}
               </div>
-              <button className="project-outline-button add-team-from-modal" onClick={() => setActiveModal('add-member')}><UserPlus size={14} /> Add teammate</button>
+              {canManageMembers && <button className="project-outline-button add-team-from-modal" onClick={() => setActiveModal('add-member')}><UserPlus size={14} /> Add teammate</button>}
             </section>
           )}
 
@@ -402,7 +580,7 @@ function ProjectWorkspace({ projectName, showSampleData, onBack }: { projectName
             <section className="project-modal shortcuts-modal" role="dialog" aria-modal="true" aria-labelledby="shortcuts-title">
               <div className="project-modal-heading"><div className="modal-icon"><Settings2 size={17} /></div><div><h2 id="shortcuts-title">Customize quick tools</h2><p>Choose which shortcuts appear in your project panel.</p></div><button className="icon-button" aria-label="Close" onClick={() => setActiveModal(null)}><X size={18} /></button></div>
               <div className="shortcut-options">
-                {(Object.keys(shortcutLabels) as ShortcutId[]).map((id) => <label key={id}><span><strong>{shortcutLabels[id]}</strong><small>{id === 'assistant' ? 'Generate and review project tasks' : id === 'add-member' ? 'Invite a teammate and add skills' : id === 'manage-team' ? 'Manage availability and membership' : 'Edit project details'}</small></span><input type="checkbox" checked={enabledShortcuts.includes(id)} onChange={() => toggleShortcut(id)} /></label>)}
+                {(Object.keys(shortcutLabels) as ShortcutId[]).filter((id) => canManageMembers || id === 'assistant').map((id) => <label key={id}><span><strong>{shortcutLabels[id]}</strong><small>{id === 'assistant' ? 'Generate and review project tasks' : id === 'add-member' ? 'Invite a teammate and add skills' : id === 'manage-team' ? 'Manage availability and membership' : 'Edit project details'}</small></span><input type="checkbox" checked={enabledShortcuts.includes(id)} onChange={() => toggleShortcut(id)} /></label>)}
               </div>
               <div className="project-modal-actions"><button className="project-primary-button" onClick={() => setActiveModal(null)}>Done</button></div>
             </section>
@@ -411,9 +589,15 @@ function ProjectWorkspace({ projectName, showSampleData, onBack }: { projectName
           {activeModal === 'settings' && (
             <section className="project-modal" role="dialog" aria-modal="true" aria-labelledby="settings-title">
               <div className="project-modal-heading"><div className="modal-icon"><Settings2 size={17} /></div><div><h2 id="settings-title">Project settings</h2><p>Project details and visibility.</p></div><button className="icon-button" aria-label="Close" onClick={() => setActiveModal(null)}><X size={18} /></button></div>
-              <div className="project-settings-fields"><label>Project name<input value={projectName} readOnly /></label><label>Workspace visibility<select defaultValue="team"><option value="team">Project team</option><option value="private">Private</option></select></label></div>
-              {settingsNotice && <p className="settings-notice">{settingsNotice}</p>}
-              <div className="project-modal-actions"><button className="project-primary-button" onClick={() => setSettingsNotice('Settings saved for this preview.')}>Save changes</button></div>
+              <form onSubmit={saveProjectSettings}>
+                <div className="project-settings-fields">
+                  <label>Project name<input value={projectNameDraft} onChange={(event) => setProjectNameDraft(event.target.value)} required /></label>
+                  <label>Description<textarea value={projectDescriptionDraft} onChange={(event) => setProjectDescriptionDraft(event.target.value)} rows={3} /></label>
+                  <label>Workspace visibility<select value={projectPublicDraft ? 'public' : 'private'} onChange={(event) => setProjectPublicDraft(event.target.value === 'public')}><option value="private">Project team only</option><option value="public">Public project</option></select></label>
+                </div>
+                {settingsNotice && <p className="settings-notice">{settingsNotice}</p>}
+                <div className="project-modal-actions"><button className="project-primary-button" type="submit">Save changes</button></div>
+              </form>
             </section>
           )}
         </div>

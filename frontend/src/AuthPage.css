@@ -1,0 +1,91 @@
+.auth-page {
+  display: grid;
+  min-height: 100vh;
+  place-items: center;
+  padding: 24px;
+  background:
+    radial-gradient(ellipse at 18% 12%, #eee8ff 0, transparent 34%),
+    radial-gradient(ellipse at 85% 85%, #e8f4f0 0, transparent 32%),
+    #f8f8fb;
+}
+
+.auth-card {
+  width: min(100%, 410px);
+  padding: 28px;
+  border: 1px solid #eeedf2;
+  border-radius: 14px;
+  background: #fff;
+  box-shadow: 0 16px 48px #30244012;
+}
+
+.auth-brand {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  color: #25232d;
+  font-size: 17px;
+  font-weight: 750;
+  letter-spacing: -0.6px;
+}
+
+.auth-brand > span {
+  display: grid;
+  width: 29px;
+  height: 29px;
+  place-items: center;
+  border-radius: 9px;
+  color: #fff;
+  background: #7354d6;
+}
+
+.auth-intro { margin: 30px 0 20px; }
+.auth-intro h1 { margin: 10px 0 6px; color: #292731; font-size: 25px; font-weight: 650; letter-spacing: -0.8px; }
+.auth-intro p { margin: 0; color: #92909d; font-size: 10px; }
+
+.auth-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 3px;
+  padding: 3px;
+  border-radius: 7px;
+  background: #f5f4f7;
+}
+
+.auth-tabs button {
+  min-height: 31px;
+  border: 0;
+  border-radius: 5px;
+  color: #8c8996;
+  background: transparent;
+  font-size: 9px;
+  font-weight: 550;
+}
+
+.auth-tabs button.selected { color: #5f45af; background: #fff; box-shadow: 0 1px 3px #20183210; }
+
+.auth-form { display: grid; gap: 7px; margin-top: 18px; }
+.auth-form label { margin-top: 5px; color: #5d5a66; font-size: 9px; font-weight: 600; }
+.auth-form label span { color: #aaa8b3; font-weight: 400; }
+.auth-form input { width: 100%; height: 37px; box-sizing: border-box; padding: 0 10px; border: 1px solid #e6e4eb; border-radius: 7px; outline: 0; color: #514e5a; background: #fff; font: inherit; font-size: 10px; }
+.auth-form input:focus { border-color: #9078dc; box-shadow: 0 0 0 3px #9078dc20; }
+.auth-form input::placeholder { color: #b2b0ba; }
+
+.auth-error {
+  margin: 5px 0;
+  padding: 8px 9px;
+  border: 1px solid #f1d0ca;
+  border-radius: 6px;
+  color: #a34539;
+  background: #fff7f5;
+  font-size: 9px;
+  line-height: 1.5;
+}
+
+.auth-submit { width: 100%; margin-top: 8px; }
+.auth-submit:disabled { cursor: progress; opacity: 0.65; }
+.auth-note { margin: 18px 0 0; color: #aaa8b3; font-size: 8px; text-align: center; }
+
+@media (max-width: 480px) {
+  .auth-page { padding: 14px; }
+  .auth-card { padding: 22px 18px; }
+}

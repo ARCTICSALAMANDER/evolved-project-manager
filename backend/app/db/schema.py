@@ -59,6 +59,8 @@ tasks_table = Table('tasks', metadata,
                         users_table.c.id), nullable=True),
                     Column('status', String(), nullable=False, default="not_started",
                            server_default=text("'not_started'")),
+                    Column('source', String(), nullable=False, default="team",
+                           server_default=text("'team'")),
                     Column('commit_url', String(), nullable=True),
                     Column('deadline', DateTime(), nullable=True),
                     Column('project_id', ForeignKey(
@@ -68,6 +70,10 @@ tasks_table = Table('tasks', metadata,
                     CheckConstraint(
                         "status IN ('not_started', 'in_progress', 'review', 'completed')",
                         name='ck_tasks_status'
+                    ),
+                    CheckConstraint(
+                        "source IN ('team', 'assistant')",
+                        name='ck_tasks_source'
                     )
                     )
 
@@ -82,6 +88,8 @@ project_members_table = Table('project_members', metadata,
                             Column('id', Integer(), primary_key=True, nullable=False),
                             Column('user_id', ForeignKey(users_table.c.id), nullable=False),
                             Column('project_id', ForeignKey(projects_table.c.project_id), nullable=False),
+                            Column('is_active', Boolean(), nullable=False, default=True,
+                                   server_default=text('true')),
                             UniqueConstraint(
                                 'user_id', 'project_id',
                                 name='uq_project_members_user_project'

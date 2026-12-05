@@ -43,7 +43,7 @@ async def get_profile(db: AsyncSession = Depends(get_db), user_id: int = Depends
     if not res[0]:
         raise HTTPException(status_code=404, detail="User not found")
 
-    return res[1]
+    return {"user_id": user_id, **res[1]}
 
 
 @users_router.get("/get_projects", status_code=200)

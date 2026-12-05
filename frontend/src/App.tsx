@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent } from 'react'
+import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import {
   ArrowDown,
   ArrowRight,
@@ -24,6 +24,22 @@ import {
 } from 'lucide-react'
 import ProjectWorkspace from './ProjectWorkspace'
 import ProjectsPage, { type ProjectSummary } from './ProjectsPage'
+import AuthPage from './AuthPage'
+import MyTasksPage from './MyTasksPage'
+import {
+  clearSession,
+  createProject as createProjectRequest,
+  createProjectTask,
+  getAccessToken,
+  getProfile,
+  getProjects,
+  getProjectMembers,
+  getProjectTasks,
+  updateProjectTask,
+  type ApiProject,
+  type ApiTask,
+  type UserProfile,
+} from './api'
 import './App.css'
 
 type TaskStatus = 'In progress' | 'In review' | 'To do' | 'Done'
@@ -36,21 +52,60 @@ type Task = {
   priority: 'High' | 'Medium' | 'Low'
   initials: string
   color: string
+  projectId: number
+  deadline: string | null
+  assigneeId: number | null
 }
 
-const initialTasks: Task[] = [
-  { id: 1, title: 'Finalize homepage wireframes', project: 'Website redesign', status: 'In progress', due: 'Today', priority: 'High', initials: 'AM', color: 'coral' },
-  { id: 2, title: 'Review Q3 campaign brief', project: 'Marketing launch', status: 'In review', due: 'Today', priority: 'Medium', initials: 'JL', color: 'blue' },
-  { id: 3, title: 'Set up component library', project: 'Mobile app', status: 'To do', due: 'Tomorrow', priority: 'Medium', initials: 'SK', color: 'green' },
-  { id: 4, title: 'Share research findings', project: 'Website redesign', status: 'Done', due: 'Yesterday', priority: 'Low', initials: 'AM', color: 'coral' },
-  { id: 5, title: 'Prepare launch checklist', project: 'Marketing launch', status: 'In progress', due: 'Nov 28', priority: 'High', initials: 'JL', color: 'blue' },
-]
+function mapProject(project: ApiProject, index: number): ProjectSummary {
+  return {
+    id: project.project_id,
+    name: project.name,
+    short: project.name.split(/\s+/).slice(0, 2).map((part) => part[0]?.toUpperCase() ?? '').join(''),
+    color: ['purple', 'orange', 'teal'][index % 3],
+    progress: 0,
+    description: project.description ?? undefined,
+    isPublic: project.is_public,
+    taskCount: 0,
+    memberCount: 0,
+  }
+}
 
-const initialProjects: ProjectSummary[] = [
-  { name: 'Website redesign', short: 'WR', color: 'purple', progress: 72, isSample: true },
-  { name: 'Marketing launch', short: 'ML', color: 'orange', progress: 48, isSample: true },
-  { name: 'Mobile app', short: 'MA', color: 'teal', progress: 31, isSample: true },
-]
+function mapTaskStatus(status: ApiTask['status']): TaskStatus {
+  const statusMap: Record<ApiTask['status'], TaskStatus> = {
+    not_started: 'To do',
+    in_progress: 'In progress',
+    review: 'In review',
+    completed: 'Done',
+  }
+  return statusMap[status]
+}
+
+function apiTaskStatus(status: TaskStatus): ApiTask['status'] {
+  const statusMap: Record<TaskStatus, ApiTask['status']> = {
+    'To do': 'not_started',
+    'In progress': 'in_progress',
+    'In review': 'review',
+    Done: 'completed',
+  }
+  return statusMap[status]
+}
+
+function mapApiTask(task: ApiTask, project: ApiProject, initials: string, color: string): Task {
+  return {
+    id: task.task_id,
+    title: task.name,
+    project: project.name,
+    projectId: project.project_id,
+    status: mapTaskStatus(task.status),
+    due: task.deadline ? new Date(task.deadline).toLocaleDateString() : 'No date',
+    priority: 'Medium',
+    initials,
+    color,
+    deadline: task.deadline,
+    assigneeId: task.task_executor,
+  }
+}
 
 const statusClass: Record<TaskStatus, string> = {
   'In progress': 'progress',
@@ -60,8 +115,11 @@ const statusClass: Record<TaskStatus, string> = {
 }
 
 function App() {
-  const [tasks, setTasks] = useState(initialTasks)
-  const [projectList, setProjectList] = useState(initialProjects)
+  const [tasks, setTasks] = useState<Task[]>([])
+  const [projectList, setProjectList] = useState<ProjectSummary[]>([])
+  const [profile, setProfile] = useState<UserProfile | null>(null)
+  const [authReady, setAuthReady] = useState(() => !getAccessToken())
+  const [workspaceError, setWorkspaceError] = useState('')
   const [activeNav, setActiveNav] = useState('Overview')
   const [activeTab, setActiveTab] = useState<'Overview' | 'Board'>('Overview')
   const [search, setSearch] = useState('')
@@ -69,46 +127,114 @@ function App() {
   const [projectModalOpen, setProjectModalOpen] = useState(false)
   const [mobileNavOpen, setMobileNavOpen] = useState(false)
   const [taskTitle, setTaskTitle] = useState('')
+  const [selectedProjectId, setSelectedProjectId] = useState('')
+  const [taskFormError, setTaskFormError] = useState('')
   const [newProjectName, setNewProjectName] = useState('')
   const [newProjectDescription, setNewProjectDescription] = useState('')
   const [projectFormError, setProjectFormError] = useState('')
   const [today] = useState(() => new Date())
 
+  async function loadWorkspace(user: UserProfile) {
+    setProfile(user)
+    setWorkspaceError('')
+    try {
+      const projectsResponse = await getProjects()
+      const projectData = await Promise.all(projectsResponse.map(async (project) => {
+        const [projectTasks, members] = await Promise.all([
+          getProjectTasks(project.project_id),
+          getProjectMembers(project.project_id),
+        ])
+        return { project, tasks: projectTasks, members }
+      }))
+      const memberIndex = new Map<number, { initials: string; color: string }>()
+      projectData.forEach(({ members }) => members.forEach((member, index) => {
+        memberIndex.set(member.user_id, {
+          initials: member.username.slice(0, 2).toUpperCase(),
+          color: ['coral', 'blue', 'green', 'purple'][index % 4],
+        })
+      }))
+      setTasks(projectData.flatMap(({ project, tasks: projectTasks }) =>
+        projectTasks.map((task) => {
+          const assignee = task.task_executor === null ? undefined : memberIndex.get(task.task_executor)
+          return mapApiTask(task, project, assignee?.initials ?? '—', assignee?.color ?? 'purple')
+        }),
+      ))
+      setProjectList(projectData.map(({ project, tasks: projectTasks, members }) => {
+        const summary = mapProject(project, projectsResponse.findIndex((item) => item.project_id === project.project_id))
+        return {
+          ...summary,
+          taskCount: projectTasks.length,
+          memberCount: members.length,
+          progress: projectTasks.length
+            ? Math.round(projectTasks.filter((task) => task.status === 'completed').length / projectTasks.length * 100)
+            : 0,
+        }
+      }))
+    } catch (error) {
+      setWorkspaceError(error instanceof Error ? error.message : 'Unable to load workspace data.')
+    }
+  }
+
+  useEffect(() => {
+    if (!getAccessToken()) return
+    let active = true
+    getProfile().then((user) => {
+      if (active) return loadWorkspace(user)
+    }).catch((error: unknown) => {
+      clearSession()
+      if (active) {
+        setWorkspaceError(error instanceof Error ? error.message : 'Unable to restore your session.')
+        setAuthReady(true)
+      }
+    }).finally(() => {
+      if (active) setAuthReady(true)
+    })
+    return () => { active = false }
+  }, [])
+
   const filteredTasks = useMemo(
     () => tasks.filter((task) =>
+      task.assigneeId === profile?.user_id &&
       `${task.title} ${task.project} ${task.status}`.toLowerCase().includes(search.toLowerCase()),
     ),
-    [search, tasks],
+    [profile?.user_id, search, tasks],
   )
 
-  const greeting = activeNav === 'Overview' ? 'Good morning, Alex' : activeNav
-  const tomorrow = new Date(today)
-  tomorrow.setDate(today.getDate() + 1)
-  const formatShortDate = (date: Date) => date.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' }).toUpperCase()
+  const greeting = activeNav === 'Overview' ? `Good morning, ${profile?.username ?? ''}` : activeNav
   const formatLongDate = (date: Date) => date.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' }).toUpperCase()
 
-  function addTask(event: FormEvent<HTMLFormElement>) {
+  async function toggleTaskComplete(task: Task) {
+    const status = task.status === 'Done' ? 'To do' : 'Done'
+    try {
+      await updateProjectTask(task.projectId, task.id, { status: apiTaskStatus(status) })
+      setTasks((current) => current.map((item) => item.id === task.id ? { ...item, status } : item))
+      const completedCount = tasks.filter((item) => item.projectId === task.projectId && item.status === 'Done').length + (status === 'Done' ? 1 : -1)
+      const projectTaskCount = tasks.filter((item) => item.projectId === task.projectId).length
+      setProjectList((current) => current.map((project) => project.id === task.projectId
+        ? { ...project, progress: projectTaskCount ? Math.round(completedCount / projectTaskCount * 100) : 0 }
+        : project))
+    } catch (error) {
+      setWorkspaceError(error instanceof Error ? error.message : 'Unable to update task status.')
+    }
+  }
+
+  async function addTask(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const title = taskTitle.trim()
-    if (!title) return
-    setTasks((current) => [
-      {
-        id: Date.now(),
-        title,
-        project: 'Website redesign',
-        status: 'To do',
-        due: 'No date',
-        priority: 'Medium',
-        initials: 'AM',
-        color: 'coral',
-      },
-      ...current,
-    ])
+    if (!title || !selectedProjectId) return
+    setTaskFormError('')
+    try {
+      await createProjectTask(Number(selectedProjectId), { name: title })
+      if (profile) await loadWorkspace(profile)
+    } catch (error) {
+      setTaskFormError(error instanceof Error ? error.message : 'Unable to create task.')
+      return
+    }
     setTaskTitle('')
     setModalOpen(false)
   }
 
-  function addProject(event: FormEvent<HTMLFormElement>) {
+  async function addProject(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const name = newProjectName.trim()
     if (!name) return
@@ -117,21 +243,39 @@ function App() {
       return
     }
 
-    const project: ProjectSummary = {
-      name,
-      short: name.split(/\s+/).slice(0, 2).map((part) => part[0]?.toUpperCase() ?? '').join(''),
-      color: ['purple', 'orange', 'teal'][projectList.length % 3],
-      progress: 0,
-      description: newProjectDescription.trim(),
-      isSample: false,
+    try {
+      await createProjectRequest(name, newProjectDescription.trim())
+      const freshProjects = await getProjects()
+      const updatedList = await Promise.all(freshProjects.map(async (project, index) => {
+        const [projectTasks, members] = await Promise.all([
+          getProjectTasks(project.project_id),
+          getProjectMembers(project.project_id),
+        ])
+        const summary = mapProject(project, index)
+        return {
+          ...summary,
+          taskCount: projectTasks.length,
+          memberCount: members.length,
+          progress: projectTasks.length
+            ? Math.round(projectTasks.filter((task) => task.status === 'completed').length / projectTasks.length * 100)
+            : 0,
+        }
+      }))
+      setProjectList(updatedList)
+      const createdProject = freshProjects.find((project) => project.name === name)
+      if (!createdProject) throw new Error('Project was created but could not be loaded.')
+      setNewProjectName('')
+      setNewProjectDescription('')
+      setProjectFormError('')
+      setProjectModalOpen(false)
+      setActiveNav(name)
+    } catch (error) {
+      setProjectFormError(error instanceof Error ? error.message : 'Unable to create project.')
     }
-    setProjectList((current) => [...current, project])
-    setNewProjectName('')
-    setNewProjectDescription('')
-    setProjectFormError('')
-    setProjectModalOpen(false)
-    setActiveNav(name)
   }
+
+  if (!authReady) return <div className="auth-loading">Loading your workspace…</div>
+  if (!profile) return <AuthPage onAuthenticated={(user) => { void loadWorkspace(user) }} />
 
   return (
     <div className="app-shell">
@@ -153,7 +297,7 @@ function App() {
         <nav className="primary-nav" aria-label="Main navigation">
           {[
             { label: 'Overview', icon: LayoutDashboard },
-            { label: 'My tasks', icon: ListTodo, count: '8' },
+            { label: 'My tasks', icon: ListTodo, count: String(tasks.filter((task) => task.assigneeId === profile.user_id && task.status !== 'Done').length) },
             { label: 'Projects', icon: FolderKanban },
             { label: 'Calendar', icon: CalendarDays },
           ].map(({ label, icon: Icon, count }) => (
@@ -191,9 +335,9 @@ function App() {
             <button>Explore plans <ArrowRight size={14} /></button>
           </div>
           <button className="nav-link settings-link" onClick={() => setActiveNav('Settings')}><Settings2 size={18} /><span>Settings</span></button>
-          <button className="profile-link">
-            <span className="avatar avatar-profile">AM</span>
-            <span className="profile-copy"><strong>Alex Morgan</strong><small>alex@studionorth.co</small></span>
+          <button className="profile-link" onClick={() => { clearSession(); setProfile(null); setActiveNav('Overview') }}>
+            <span className="avatar avatar-profile">{profile.username.slice(0, 2).toUpperCase()}</span>
+            <span className="profile-copy"><strong>{profile.username}</strong><small>{profile.email || 'Signed in'} · Sign out</small></span>
             <MoreHorizontal size={17} className="muted-icon" />
           </button>
         </div>
@@ -217,17 +361,45 @@ function App() {
         </header>
 
         <div className="page-content">
+          {workspaceError && <div className="workspace-error" role="alert">{workspaceError}</div>}
           {activeNav === 'Projects' ? (
             <ProjectsPage
               projects={projectList}
               onCreateProject={() => setProjectModalOpen(true)}
               onOpenWorkflow={setActiveNav}
             />
+          ) : activeNav === 'My tasks' ? (
+            <MyTasksPage
+              tasks={filteredTasks}
+              onToggle={(taskId) => {
+                const task = tasks.find((item) => item.id === taskId)
+                if (task) void toggleTaskComplete(task)
+              }}
+            />
+          ) : activeNav === 'Calendar' ? (
+            <section className="calendar-placeholder">
+              <div className="eyebrow"><span className="eyebrow-dot" /> TASK DEADLINES</div>
+              <h1>Calendar</h1>
+              <p>Deadline scheduling and calendar integrations aren’t available yet. Tasks with deadlines are listed in your workspace overview.</p>
+            </section>
+          ) : activeNav === 'Settings' ? (
+            <section className="calendar-placeholder">
+              <div className="eyebrow"><span className="eyebrow-dot" /> ACCOUNT</div>
+              <h1>Settings</h1>
+              <p>Signed in as {profile.email || profile.username}. Profile editing isn’t available yet.</p>
+            </section>
           ) : projectList.some((project) => project.name === activeNav) ? (
             <ProjectWorkspace
               key={activeNav}
+              projectId={projectList.find((project) => project.name === activeNav)?.id ?? 0}
               projectName={activeNav}
-              showSampleData={projectList.find((project) => project.name === activeNav)?.isSample ?? false}
+              userId={profile.user_id}
+              project={projectList.find((project) => project.name === activeNav)!}
+              onWorkspaceChanged={() => { void loadWorkspace(profile) }}
+              onProjectUpdated={(updatedProject) => {
+                setProjectList((current) => current.map((project) => project.id === updatedProject.id ? updatedProject : project))
+                setActiveNav(updatedProject.name)
+              }}
               onBack={() => setActiveNav('Overview')}
             />
           ) : (
@@ -238,24 +410,24 @@ function App() {
               <h1>{greeting}<span className="wave">✦</span></h1>
               <p className="welcome-subtitle">Here’s what’s happening across your workspace today.</p>
             </div>
-            <button className="primary-button" onClick={() => setModalOpen(true)}><Plus size={17} /> New task</button>
+            <button className="primary-button" onClick={() => { setSelectedProjectId(projectList[0] ? String(projectList[0].id) : ''); setTaskFormError(''); setModalOpen(true) }} disabled={projectList.length === 0}><Plus size={17} /> New task</button>
           </section>
 
           <section className="stats-grid" aria-label="Workspace summary">
             <article className="stat-card">
               <div className="stat-top"><span>Tasks completed</span><span className="stat-icon mint"><CheckCheck size={17} /></span></div>
-              <div className="stat-value">24 <span className="stat-change positive">+12.5%</span></div>
-              <div className="stat-foot"><span>vs. last week</span><div className="mini-bars bars-mint"><i /><i /><i /><i /><i /><i /><i /><i /></div></div>
+              <div className="stat-value">{tasks.filter((task) => task.status === 'Done').length} <span className="stat-change positive">completed</span></div>
+              <div className="stat-foot"><span>Across your projects</span><div className="mini-bars bars-mint"><i /><i /><i /><i /><i /><i /><i /><i /></div></div>
             </article>
             <article className="stat-card">
               <div className="stat-top"><span>In progress</span><span className="stat-icon lilac"><Clock3 size={17} /></span></div>
-              <div className="stat-value">8 <span className="stat-change neutral">across 3 projects</span></div>
-              <div className="stat-foot"><span>2 due today</span><div className="mini-bars bars-lilac"><i /><i /><i /><i /><i /><i /><i /><i /></div></div>
+              <div className="stat-value">{tasks.filter((task) => task.status === 'In progress').length} <span className="stat-change neutral">in progress</span></div>
+              <div className="stat-foot"><span>{projectList.length} projects</span><div className="mini-bars bars-lilac"><i /><i /><i /><i /><i /><i /><i /><i /></div></div>
             </article>
             <article className="stat-card">
-              <div className="stat-top"><span>Team members</span><span className="stat-icon peach"><Users size={17} /></span></div>
-              <div className="stat-value">6 <span className="stat-change neutral">+1 this month</span></div>
-              <div className="stat-foot"><span>Across your workspace</span><div className="avatar-stack"><span className="stack-one">JL</span><span className="stack-two">SK</span><span className="stack-three">+3</span></div></div>
+              <div className="stat-top"><span>Profile skills</span><span className="stat-icon peach"><Users size={17} /></span></div>
+              <div className="stat-value">{profile.tech_stack.length} <span className="stat-change neutral">skills listed</span></div>
+              <div className="stat-foot"><span>In your profile</span><div className="avatar-stack"><span className="stack-one">{profile.username.slice(0, 2).toUpperCase()}</span></div></div>
             </article>
           </section>
 
@@ -279,7 +451,7 @@ function App() {
                     <div className="task-list-header"><span>TASK</span><span>PROJECT</span><span>STATUS</span><span>DUE DATE</span></div>
                     {filteredTasks.slice(0, 5).map((task) => (
                       <div className="task-row" key={task.id}>
-                        <button className={`task-check ${task.status === 'Done' ? 'checked' : ''}`} aria-label={task.status === 'Done' ? 'Completed task' : 'Mark task complete'} onClick={() => setTasks((current) => current.map((item) => item.id === task.id ? { ...item, status: item.status === 'Done' ? 'To do' : 'Done' } : item))}>{task.status === 'Done' && <Check size={12} />}</button>
+                        <button className={`task-check ${task.status === 'Done' ? 'checked' : ''}`} aria-label={task.status === 'Done' ? 'Completed task' : 'Mark task complete'} onClick={() => void toggleTaskComplete(task)}>{task.status === 'Done' && <Check size={12} />}</button>
                         <span className={`task-title ${task.status === 'Done' ? 'task-complete' : ''}`} title={task.title}>{task.title}</span>
                         <span className="task-project"><span className={`project-dot ${projectList.find((project) => project.name === task.project)?.color ?? 'purple'}`} />{task.project}</span>
                         <span className={`status-pill ${statusClass[task.status]}`}><span />{task.status}</span>
@@ -311,11 +483,11 @@ function App() {
                   <button className="text-button" onClick={() => setActiveNav('Projects')}>All projects <ArrowRight size={15} /></button>
                 </div>
                 <div className="project-cards">
-                  {projectList.map((project, index) => (
+                  {projectList.map((project) => (
                     <button className="project-card" key={project.name} onClick={() => setActiveNav(project.name)}>
                       <div className="project-card-top"><span className={`project-avatar ${project.color}`}>{project.short}</span><MoreHorizontal size={17} className="muted-icon" /></div>
                       <strong>{project.name}</strong>
-                      <span className="project-card-meta">{index === 0 ? '8 tasks' : index === 1 ? '12 tasks' : '6 tasks'} <span>·</span> {index === 0 ? '4 members' : '3 members'}</span>
+                      <span className="project-card-meta">{project.taskCount} {project.taskCount === 1 ? 'task' : 'tasks'} <span>·</span> {project.memberCount} {project.memberCount === 1 ? 'member' : 'members'}</span>
                       <div className="progress-label"><span>Progress</span><strong>{project.progress}%</strong></div>
                       <div className="progress-track"><span className={project.color} style={{ width: `${project.progress}%` }} /></div>
                     </button>
@@ -331,13 +503,16 @@ function App() {
                   <button className="icon-button tiny-button" aria-label="More upcoming tasks"><MoreHorizontal size={18} /></button>
                 </div>
                 <div className="deadline-list">
-                  <div className="deadline-day">TODAY <span>{formatShortDate(today)}</span></div>
-                  <div className="deadline-item"><span className="deadline-marker marker-coral" /><div><strong>Finalize homepage wireframes</strong><small>Website redesign</small></div><span className="deadline-time">2:00 PM</span></div>
-                  <div className="deadline-item"><span className="deadline-marker marker-blue" /><div><strong>Review Q3 campaign brief</strong><small>Marketing launch</small></div><span className="deadline-time">4:30 PM</span></div>
-                  <div className="deadline-day next-day">TOMORROW <span>{formatShortDate(tomorrow)}</span></div>
-                  <div className="deadline-item"><span className="deadline-marker marker-green" /><div><strong>Set up component library</strong><small>Mobile app</small></div><span className="deadline-time">11:00 AM</span></div>
+                  {tasks.filter((task) => task.deadline).sort((left, right) => (left.deadline ?? '').localeCompare(right.deadline ?? '')).slice(0, 4).map((task) => (
+                    <div className="deadline-item" key={task.id}>
+                      <span className="deadline-marker marker-purple" />
+                      <div><strong>{task.title}</strong><small>{task.project}</small></div>
+                      <span className="deadline-time">{task.due}</span>
+                    </div>
+                  ))}
+                  {!tasks.some((task) => task.deadline) && <div className="upcoming-empty">Tasks with deadlines will appear here.</div>}
                 </div>
-                <button className="calendar-link" onClick={() => setActiveNav('Calendar')}>Open calendar <ArrowRight size={15} /></button>
+                <button className="calendar-link" onClick={() => setActiveNav('My tasks')}>View tasks <ArrowRight size={15} /></button>
               </article>
 
               <article className="panel activity-panel">
@@ -345,15 +520,10 @@ function App() {
                   <div><div className="heading-with-icon"><span className="section-icon section-icon-blue"><Sparkles size={16} /></span><h2>Recent activity</h2></div><p className="panel-subtitle">The latest from your team.</p></div>
                   <button className="icon-button tiny-button" aria-label="More activity"><MoreHorizontal size={18} /></button>
                 </div>
-                <div className="activity-list">
-                  <div className="activity-item"><span className="avatar avatar-blue">JL</span><div><p><strong>Jamie Lee</strong> completed a task</p><small>Updated brand guidelines</small><time>12 min ago</time></div></div>
-                  <div className="activity-item"><span className="avatar avatar-green">SK</span><div><p><strong>Sam Kim</strong> left a comment</p><small>“Looks great — ready to ship!”</small><time>1 hour ago</time></div></div>
-                  <div className="activity-item"><span className="avatar avatar-purple">RD</span><div><p><strong>Riley Davis</strong> joined a project</p><small>Mobile app</small><time>3 hours ago</time></div></div>
-                </div>
-                <button className="activity-link">See all activity <ArrowRight size={15} /></button>
+                <div className="activity-empty">Activity history isn’t available from the backend yet.</div>
               </article>
 
-              <div className="tip-card"><div className="tip-spark"><Sparkles size={16} /></div><div><strong>A little help from AI?</strong><p>Turn a big idea into bite-sized tasks in seconds.</p><button onClick={() => setModalOpen(true)}>Try task breakdown <ArrowRight size={14} /></button></div></div>
+              <div className="tip-card"><div className="tip-spark"><Sparkles size={16} /></div><div><strong>A little help from AI?</strong><p>Turn a big idea into bite-sized tasks in seconds.</p><button onClick={() => setActiveNav(projectList[0]?.name ?? 'Projects')}>Open project tools <ArrowRight size={14} /></button></div></div>
             </aside>
           </section>
           </>
@@ -366,9 +536,14 @@ function App() {
         <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setModalOpen(false) }}>
           <form className="task-modal" onSubmit={addTask}>
             <div className="modal-heading"><div><span className="section-icon"><Plus size={17} /></span><h2>Create a task</h2></div><button type="button" className="icon-button" aria-label="Close" onClick={() => setModalOpen(false)}><X size={19} /></button></div>
-            <p>Add a task to your Website redesign project.</p>
+            <p>Add a task to one of your projects.</p>
+            <label htmlFor="task-project">Project</label>
+            <select id="task-project" value={selectedProjectId} onChange={(event) => setSelectedProjectId(event.target.value)} required>
+              {projectList.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}
+            </select>
             <label htmlFor="task-title">Task name</label>
             <input id="task-title" autoFocus placeholder="What needs to get done?" value={taskTitle} onChange={(event) => setTaskTitle(event.target.value)} />
+            {taskFormError && <p className="project-create-error" role="alert">{taskFormError}</p>}
             <div className="modal-actions"><button type="button" className="secondary-button" onClick={() => setModalOpen(false)}>Cancel</button><button type="submit" className="primary-button"><Plus size={16} /> Create task</button></div>
           </form>
         </div>

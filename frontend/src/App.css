@@ -1267,6 +1267,73 @@
   font-size: 10px;
 }
 
+.workspace-error {
+  margin-bottom: 12px;
+  padding: 9px 11px;
+  border: 1px solid #f1d0ca;
+  border-radius: 7px;
+  color: #a34539;
+  background: #fff7f5;
+  font-size: 10px;
+}
+
+.activity-empty,
+.upcoming-empty {
+  padding: 18px 4px;
+  color: #9996a3;
+  font-size: 10px;
+  line-height: 1.6;
+}
+
+.marker-purple { background: #8a71dc; }
+
+.calendar-placeholder {
+  max-width: 680px;
+  padding: 38px 0;
+}
+
+.calendar-placeholder h1 {
+  margin: 11px 0 8px;
+  color: #292732;
+  font-size: 26px;
+  letter-spacing: -0.8px;
+}
+
+.calendar-placeholder p {
+  max-width: 480px;
+  color: #8f8c99;
+  font-size: 11px;
+  line-height: 1.7;
+}
+
+.auth-loading {
+  display: grid;
+  min-height: 100vh;
+  place-items: center;
+  color: #777481;
+  background: #f8f8fb;
+  font-size: 12px;
+}
+
+.task-modal > select {
+  width: 100%;
+  height: 39px;
+  box-sizing: border-box;
+  padding: 0 11px;
+  border: 1px solid #e6e4eb;
+  border-radius: 7px;
+  color: #45434e;
+  background: #fff;
+  font: inherit;
+  font-size: 11px;
+}
+
+.task-modal > select:focus {
+  border-color: #9078dc;
+  outline: 0;
+  box-shadow: 0 0 0 3px #9078dc20;
+}
+
 .mobile-menu,
 .sidebar-close,
 .nav-scrim { display: none; }
