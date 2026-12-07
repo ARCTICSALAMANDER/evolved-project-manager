@@ -8,6 +8,7 @@ export type ProjectSummary = {
   color: string
   progress: number
   description?: string
+  repositoryUrl?: string | null
   isPublic: boolean
   taskCount: number
   memberCount: number

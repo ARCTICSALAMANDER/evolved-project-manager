@@ -1277,6 +1277,70 @@
   font-size: 10px;
 }
 
+.extension-banner {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 18px;
+  padding: 12px 14px;
+  border: 1px solid #e8e1f8;
+  border-radius: 10px;
+  background: linear-gradient(110deg, #f8f5ff, #fff 75%);
+}
+
+.extension-banner-icon {
+  display: grid;
+  width: 34px;
+  height: 34px;
+  flex: 0 0 auto;
+  place-items: center;
+  border-radius: 9px;
+  color: #7354c9;
+  background: #eee8ff;
+}
+
+.extension-banner-copy {
+  display: grid;
+  flex: 1;
+  gap: 4px;
+  min-width: 0;
+}
+
+.extension-banner-copy strong {
+  color: #393544;
+  font-size: 10px;
+  font-weight: 650;
+}
+
+.extension-banner-copy > span {
+  color: #898592;
+  font-size: 9px;
+}
+
+.extension-banner-action {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  padding: 0 10px;
+  border: 1px solid #e5e0ef;
+  border-radius: 7px;
+  color: #777280;
+  background: #fff;
+  font: inherit;
+  font-size: 9px;
+  font-weight: 600;
+  cursor: not-allowed;
+  opacity: 0.78;
+}
+
+.extension-banner-action span {
+  color: #918ca0;
+  font-size: 8px;
+  font-weight: 500;
+}
+
 .activity-empty,
 .upcoming-empty {
   padding: 18px 4px;
@@ -1332,6 +1396,18 @@
   border-color: #9078dc;
   outline: 0;
   box-shadow: 0 0 0 3px #9078dc20;
+}
+
+@media (max-width: 600px) {
+  .extension-banner {
+    align-items: flex-start;
+    flex-wrap: wrap;
+    gap: 9px;
+    padding: 10px;
+  }
+
+  .extension-banner-copy { flex-basis: calc(100% - 48px); }
+  .extension-banner-action { margin-left: 43px; }
 }
 
 .mobile-menu,

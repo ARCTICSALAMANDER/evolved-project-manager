@@ -8,6 +8,7 @@ import {
   CheckCheck,
   ChevronDown,
   CircleHelp,
+  Code2,
   Clock3,
   Command,
   FolderKanban,
@@ -65,6 +66,7 @@ function mapProject(project: ApiProject, index: number): ProjectSummary {
     color: ['purple', 'orange', 'teal'][index % 3],
     progress: 0,
     description: project.description ?? undefined,
+    repositoryUrl: project.repository_url,
     isPublic: project.is_public,
     taskCount: 0,
     memberCount: 0,
@@ -361,6 +363,16 @@ function App() {
         </header>
 
         <div className="page-content">
+          <aside className="extension-banner" aria-label="Tailored for VS Code">
+            <span className="extension-banner-icon"><Code2 size={18} /></span>
+            <div className="extension-banner-copy">
+              <strong>Bring your Git context to Tailored</strong>
+              <span>Connect your repository from VS Code and keep project details in sync.</span>
+            </div>
+            <button type="button" className="extension-banner-action" disabled title="The VS Code extension is not available for download yet.">
+              Download for VS Code <span>Coming soon</span>
+            </button>
+          </aside>
           {workspaceError && <div className="workspace-error" role="alert">{workspaceError}</div>}
           {activeNav === 'Projects' ? (
             <ProjectsPage

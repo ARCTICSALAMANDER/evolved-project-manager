@@ -6,6 +6,7 @@ import {
   ChevronRight,
   CircleHelp,
   Code2,
+  ExternalLink,
   Grip,
   Layers3,
   Minus,
@@ -142,6 +143,7 @@ function ProjectWorkspace({
   const [settingsNotice, setSettingsNotice] = useState('')
   const [projectNameDraft, setProjectNameDraft] = useState(project.name)
   const [projectDescriptionDraft, setProjectDescriptionDraft] = useState(project.description ?? '')
+  const [projectRepositoryDraft, setProjectRepositoryDraft] = useState(project.repositoryUrl ?? '')
   const [projectPublicDraft, setProjectPublicDraft] = useState(project.isPublic)
 
   useEffect(() => {
@@ -171,6 +173,9 @@ function ProjectWorkspace({
   )
 
   const visibleMembers = [...activeMembers, ...inactiveMembers]
+  const repositoryHref = project.repositoryUrl && /^https?:\/\//i.test(project.repositoryUrl)
+    ? project.repositoryUrl
+    : null
   const matchingTasks = tasks.filter((task) =>
     `${task.title} ${task.description}`.toLowerCase().includes(search.toLowerCase()),
   )
@@ -184,16 +189,19 @@ function ProjectWorkspace({
       await updateProject(projectId, {
         name,
         description: projectDescriptionDraft.trim() || null,
+        repository_url: projectRepositoryDraft.trim() || null,
         is_public: projectPublicDraft,
       })
       onProjectUpdated({
         ...project,
         name,
         description: projectDescriptionDraft.trim(),
+        repositoryUrl: projectRepositoryDraft.trim() || null,
         isPublic: projectPublicDraft,
       })
       setProjectNameDraft(name)
       setProjectDescriptionDraft(projectDescriptionDraft.trim())
+      setProjectRepositoryDraft(projectRepositoryDraft.trim())
       setSettingsNotice('Project settings saved.')
       setWorkspaceError('')
     } catch (error) {
@@ -415,6 +423,7 @@ function ProjectWorkspace({
             <div className="project-heading-kicker"><span className="project-title-dot" /> PROJECT WORKSPACE</div>
             <h1>{projectName}</h1>
             <p>Plan together, keep work moving, and make progress visible.</p>
+            {repositoryHref && <a className="project-repository-link" href={repositoryHref} target="_blank" rel="noopener noreferrer"><Code2 size={13} /> Repository <ExternalLink size={11} /></a>}
           </div>
           <div className="project-heading-actions">
             <div className="project-member-stack" aria-label={`${activeMembers.length} active team members`}>
@@ -593,6 +602,7 @@ function ProjectWorkspace({
                 <div className="project-settings-fields">
                   <label>Project name<input value={projectNameDraft} onChange={(event) => setProjectNameDraft(event.target.value)} required /></label>
                   <label>Description<textarea value={projectDescriptionDraft} onChange={(event) => setProjectDescriptionDraft(event.target.value)} rows={3} /></label>
+                  <label>Git repository URL<input type="url" value={projectRepositoryDraft} onChange={(event) => setProjectRepositoryDraft(event.target.value)} placeholder="Set by the VS Code extension or paste a repository URL" /></label>
                   <label>Workspace visibility<select value={projectPublicDraft ? 'public' : 'private'} onChange={(event) => setProjectPublicDraft(event.target.value === 'public')}><option value="private">Project team only</option><option value="public">Public project</option></select></label>
                 </div>
                 {settingsNotice && <p className="settings-notice">{settingsNotice}</p>}

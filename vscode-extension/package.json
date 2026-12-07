@@ -1,0 +1,59 @@
+{
+  "name": "tailored-vscode",
+  "displayName": "Tailored",
+  "description": "Link a Git repository to a Tailored project.",
+  "version": "0.1.0",
+  "publisher": "tailored",
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "categories": [
+    "SCM"
+  ],
+  "activationEvents": [
+    "onStartupFinished",
+    "onCommand:tailored.showWelcome",
+    "onCommand:tailored.configureApi",
+    "onCommand:tailored.signIn",
+    "onCommand:tailored.createAccount",
+    "onCommand:tailored.signOut",
+    "onCommand:tailored.authenticationStatus",
+    "onCommand:tailored.linkRepository"
+  ],
+  "main": "./extension.js",
+  "contributes": {
+    "commands": [
+      {
+        "command": "tailored.showWelcome",
+        "title": "Tailored: Open Welcome"
+      },
+      {
+        "command": "tailored.configureApi",
+        "title": "Tailored: Configure API"
+      },
+      {
+        "command": "tailored.signIn",
+        "title": "Tailored: Sign In"
+      },
+      {
+        "command": "tailored.createAccount",
+        "title": "Tailored: Create Account"
+      },
+      {
+        "command": "tailored.signOut",
+        "title": "Tailored: Sign Out"
+      },
+      {
+        "command": "tailored.authenticationStatus",
+        "title": "Tailored: Authentication Status"
+      },
+      {
+        "command": "tailored.linkRepository",
+        "title": "Tailored: Link Current Git Repository"
+      }
+    ]
+  },
+  "scripts": {
+    "check": "node --check extension.js"
+  }
+}

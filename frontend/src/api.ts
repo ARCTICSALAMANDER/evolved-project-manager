@@ -148,6 +148,7 @@ export async function createProject(name: string, description: string) {
 export async function updateProject(projectId: number, updates: {
   name?: string
   description?: string | null
+  repository_url?: string | null
   is_public?: boolean
 }) {
   return apiRequest<string>('/api/projects/update', {
