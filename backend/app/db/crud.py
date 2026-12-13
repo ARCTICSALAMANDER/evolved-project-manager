@@ -1,11 +1,203 @@
 from app.schemas.project import ProjectUpdate
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import delete, insert, or_, select, update
-from .schema import users_table, projects_table, tasks_table, refresh_tokens_table, project_members_table
+from sqlalchemy.dialects.postgresql import insert as postgresql_insert
+from .schema import users_table, projects_table, tasks_table, refresh_tokens_table, project_members_table, notifications_table
 from .tools import check_user_access_to_project, does_user_exist, does_project_exist, does_username_exist, does_project_name_exist, does_task_exist, is_task_in_the_project, is_user_project_admin
 import datetime
 import bcrypt
 import secrets
+import uuid
+
+
+DEFAULT_NOTIFICATION_PREFERENCES = {
+    "new_project_member": True,
+    "task_status_changed": True,
+    "task_deadline_soon": True,
+}
+
+
+async def get_notification_preferences(session: AsyncSession, user_id: int) -> dict:
+    preferences = await session.scalar(
+        select(users_table.c.notification_preferences).where(users_table.c.id == user_id)
+    )
+    return {**DEFAULT_NOTIFICATION_PREFERENCES, **(preferences or {})}
+
+
+async def update_notification_preferences(
+    session: AsyncSession,
+    user_id: int,
+    updates: dict[str, bool],
+) -> tuple[int, dict | str]:
+    stored = await session.scalar(
+        select(users_table.c.notification_preferences).where(users_table.c.id == user_id)
+    )
+    if stored is None:
+        return (404, "User not found")
+
+    preferences = {**DEFAULT_NOTIFICATION_PREFERENCES, **stored, **updates}
+    await session.execute(
+        update(users_table)
+        .where(users_table.c.id == user_id)
+        .values(notification_preferences=preferences)
+    )
+    await session.commit()
+    return (200, preferences)
+
+
+async def create_project_notifications(
+    session: AsyncSession,
+    project_id: int,
+    actor_id: int,
+    category: str,
+    title: str,
+    message: str,
+    event_key: str,
+    task_id: int | None = None,
+    excluded_user_ids: set[int] | None = None,
+) -> None:
+    recipient_query = (
+        select(projects_table.c.user_id.label("user_id"))
+        .where(projects_table.c.project_id == project_id)
+        .union(
+            select(project_members_table.c.user_id.label("user_id"))
+            .where(project_members_table.c.project_id == project_id)
+        )
+    )
+    recipient_ids = set((await session.scalars(recipient_query)).all())
+    recipient_ids.discard(actor_id)
+    recipient_ids.difference_update(excluded_user_ids or set())
+    if not recipient_ids:
+        return
+
+    preferences_by_user = dict(
+        (await session.execute(
+            select(users_table.c.id, users_table.c.notification_preferences)
+            .where(users_table.c.id.in_(recipient_ids))
+        )).all()
+    )
+    for recipient_id in recipient_ids:
+        preferences = preferences_by_user.get(recipient_id) or {}
+        if not preferences.get(category, True):
+            continue
+        await session.execute(
+            postgresql_insert(notifications_table)
+            .values(
+                user_id=recipient_id,
+                project_id=project_id,
+                task_id=task_id,
+                category=category,
+                title=title,
+                message=message,
+                event_key=event_key,
+            )
+            .on_conflict_do_nothing(
+                index_elements=[
+                    notifications_table.c.user_id,
+                    notifications_table.c.event_key,
+                ]
+            )
+        )
+
+
+async def create_upcoming_deadline_notifications(session: AsyncSession) -> None:
+    now = datetime.datetime.now()
+    deadline_limit = now + datetime.timedelta(hours=24)
+    due_tasks = (
+        await session.execute(
+            select(
+                tasks_table.c.task_id,
+                tasks_table.c.task_name,
+                tasks_table.c.deadline,
+                tasks_table.c.task_executor,
+                projects_table.c.project_id,
+                projects_table.c.name.label("project_name"),
+                projects_table.c.user_id.label("owner_id"),
+            )
+            .join(projects_table, projects_table.c.project_id == tasks_table.c.project_id)
+            .where(
+                tasks_table.c.deadline >= now,
+                tasks_table.c.deadline <= deadline_limit,
+                tasks_table.c.status != "completed",
+            )
+        )
+    ).mappings().all()
+
+    for task in due_tasks:
+        recipient_id = task["task_executor"] or task["owner_id"]
+        preferences = await get_notification_preferences(session, recipient_id)
+        if not preferences["task_deadline_soon"]:
+            continue
+        deadline = task["deadline"].isoformat()
+        await session.execute(
+            postgresql_insert(notifications_table)
+            .values(
+                user_id=recipient_id,
+                project_id=task["project_id"],
+                task_id=task["task_id"],
+                category="task_deadline_soon",
+                title="Task deadline coming up",
+                message=f'{task["task_name"]} in {task["project_name"]} is due within 24 hours.',
+                event_key=f'deadline:{task["task_id"]}:{deadline}',
+            )
+            .on_conflict_do_nothing(
+                index_elements=[
+                    notifications_table.c.user_id,
+                    notifications_table.c.event_key,
+                ]
+            )
+        )
+
+
+async def list_notifications(session: AsyncSession, user_id: int) -> list[dict]:
+    await create_upcoming_deadline_notifications(session)
+    await session.commit()
+    rows = (
+        await session.execute(
+            select(
+                notifications_table.c.notification_id,
+                notifications_table.c.project_id,
+                notifications_table.c.task_id,
+                notifications_table.c.category,
+                notifications_table.c.title,
+                notifications_table.c.message,
+                notifications_table.c.is_read,
+                notifications_table.c.created_at,
+            )
+            .where(notifications_table.c.user_id == user_id)
+            .order_by(notifications_table.c.created_at.desc(), notifications_table.c.notification_id.desc())
+            .limit(50)
+        )
+    ).mappings().all()
+    return [dict(row) for row in rows]
+
+
+async def mark_notification_read(
+    session: AsyncSession,
+    notification_id: int,
+    user_id: int,
+) -> tuple[int, str]:
+    result = await session.execute(
+        update(notifications_table)
+        .where(
+            notifications_table.c.notification_id == notification_id,
+            notifications_table.c.user_id == user_id,
+        )
+        .values(is_read=True)
+    )
+    if result.rowcount == 0:
+        return (404, "Notification not found")
+    await session.commit()
+    return (200, "OK")
+
+
+async def mark_all_notifications_read(session: AsyncSession, user_id: int) -> None:
+    await session.execute(
+        update(notifications_table)
+        .where(notifications_table.c.user_id == user_id, notifications_table.c.is_read.is_(False))
+        .values(is_read=True)
+    )
+    await session.commit()
 
 
 async def create_user(session: AsyncSession, username: str, hashed_password: str,
@@ -430,6 +622,22 @@ async def add_member_to_project(session: AsyncSession, project_id: int, user_id:
     stmt = insert(project_members_table).values(
         user_id=member_id, project_id=project_id)
     await session.execute(stmt)
+    member_name = await session.scalar(
+        select(users_table.c.username).where(users_table.c.id == member_id)
+    )
+    project_name = await session.scalar(
+        select(projects_table.c.name).where(projects_table.c.project_id == project_id)
+    )
+    await create_project_notifications(
+        session,
+        project_id,
+        user_id,
+        "new_project_member",
+        "New teammate joined a project",
+        f"{member_name} was added to {project_name}.",
+        f"member:{project_id}:{member_id}:{uuid.uuid4()}",
+        excluded_user_ids={member_id},
+    )
     await session.commit()
 
     return (200, "OK")
@@ -676,6 +884,12 @@ async def update_task(task_id: int, project_id: int, user_id: int, session: Asyn
     if not await is_task_in_the_project(session, task_id, project_id):
         return (404, "Task not found")
 
+    task_before = (
+        await session.execute(
+            select(tasks_table.c.task_name, tasks_table.c.status)
+            .where(tasks_table.c.task_id == task_id)
+        )
+    ).mappings().one()
     values_dict = {}
     field_map = {
         "name": "task_name",
@@ -708,6 +922,19 @@ async def update_task(task_id: int, project_id: int, user_id: int, session: Asyn
         stmt = update(tasks_table).where(
             tasks_table.c.task_id == task_id).values(**values_dict)
         await session.execute(stmt)
+
+    new_status = updates.get("status")
+    if new_status is not None and new_status != task_before["status"]:
+        await create_project_notifications(
+            session,
+            project_id,
+            user_id,
+            "task_status_changed",
+            "Task status changed",
+            f'"{task_before["task_name"]}" moved from {task_before["status"].replace("_", " ")} to {new_status.replace("_", " ")}.',
+            f"task-status:{task_id}:{uuid.uuid4()}",
+            task_id=task_id,
+        )
 
     await session.commit()
     return (200, "OK")

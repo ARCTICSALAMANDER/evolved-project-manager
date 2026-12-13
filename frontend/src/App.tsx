@@ -32,13 +32,21 @@ import {
   createProject as createProjectRequest,
   createProjectTask,
   getAccessToken,
+  getNotifications,
+  getNotificationPreferences,
   getProfile,
   getProjects,
   getProjectMembers,
   getProjectTasks,
   updateProjectTask,
+  markAllNotificationsRead,
+  markNotificationRead,
+  updateNotificationPreferences,
+  type ApiNotification,
   type ApiProject,
   type ApiTask,
+  type NotificationCategory,
+  type NotificationPreferences,
   type UserProfile,
 } from './api'
 import './App.css'
@@ -56,6 +64,43 @@ type Task = {
   projectId: number
   deadline: string | null
   assigneeId: number | null
+}
+
+const defaultNotificationPreferences: NotificationPreferences = {
+  new_project_member: true,
+  task_status_changed: true,
+  task_deadline_soon: true,
+}
+
+const notificationPreferenceOptions: {
+  id: NotificationCategory
+  title: string
+  description: string
+}[] = [
+  {
+    id: 'new_project_member',
+    title: 'New people join a project',
+    description: 'When a teammate is added to one of your projects.',
+  },
+  {
+    id: 'task_status_changed',
+    title: 'Task status changes',
+    description: 'When another project member moves a task to a different stage.',
+  },
+  {
+    id: 'task_deadline_soon',
+    title: 'Upcoming task deadlines',
+    description: 'When your task or an unassigned project task is due within 24 hours.',
+  },
+]
+
+function notificationTime(createdAt: string) {
+  const minutes = Math.floor((Date.now() - new Date(createdAt).getTime()) / 60000)
+  if (minutes < 1) return 'Just now'
+  if (minutes < 60) return `${minutes}m ago`
+  const hours = Math.floor(minutes / 60)
+  if (hours < 24) return `${hours}h ago`
+  return `${Math.floor(hours / 24)}d ago`
 }
 
 function mapProject(project: ApiProject, index: number): ProjectSummary {
@@ -135,6 +180,11 @@ function App() {
   const [newProjectDescription, setNewProjectDescription] = useState('')
   const [projectFormError, setProjectFormError] = useState('')
   const [today] = useState(() => new Date())
+  const [notifications, setNotifications] = useState<ApiNotification[]>([])
+  const [notificationPreferences, setNotificationPreferences] = useState<NotificationPreferences>(defaultNotificationPreferences)
+  const [notificationPanelOpen, setNotificationPanelOpen] = useState(false)
+  const [savingNotificationPreferences, setSavingNotificationPreferences] = useState(false)
+  const [notificationSettingsMessage, setNotificationSettingsMessage] = useState('')
 
   async function loadWorkspace(user: UserProfile) {
     setProfile(user)
@@ -194,6 +244,32 @@ function App() {
     return () => { active = false }
   }, [])
 
+  const signedInUserId = profile?.user_id
+  useEffect(() => {
+    if (signedInUserId === undefined) return
+    let active = true
+    const refresh = async (includePreferences: boolean) => {
+      try {
+        const [notificationData, preferenceData] = await Promise.all([
+          getNotifications(),
+          includePreferences ? getNotificationPreferences() : Promise.resolve(null),
+        ])
+        if (!active) return
+        setNotifications(notificationData)
+        if (preferenceData) setNotificationPreferences(preferenceData)
+      } catch (error) {
+        if (active) setWorkspaceError(error instanceof Error ? error.message : 'Unable to load notifications.')
+      }
+    }
+
+    void refresh(true)
+    const intervalId = window.setInterval(() => { void refresh(false) }, 30000)
+    return () => {
+      active = false
+      window.clearInterval(intervalId)
+    }
+  }, [signedInUserId])
+
   const filteredTasks = useMemo(
     () => tasks.filter((task) =>
       task.assigneeId === profile?.user_id &&
@@ -204,6 +280,49 @@ function App() {
 
   const greeting = activeNav === 'Overview' ? `Good morning, ${profile?.username ?? ''}` : activeNav
   const formatLongDate = (date: Date) => date.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' }).toUpperCase()
+  const unreadNotificationCount = notifications.filter((notification) => !notification.is_read).length
+
+  async function changeNotificationPreference(category: NotificationCategory, enabled: boolean) {
+    setSavingNotificationPreferences(true)
+    setNotificationSettingsMessage('')
+    try {
+      const saved = await updateNotificationPreferences({ [category]: enabled })
+      setNotificationPreferences(saved)
+      setNotificationSettingsMessage('Notification preferences saved.')
+    } catch (error) {
+      setWorkspaceError(error instanceof Error ? error.message : 'Unable to save notification preferences.')
+    } finally {
+      setSavingNotificationPreferences(false)
+    }
+  }
+
+  async function openNotification(notification: ApiNotification) {
+    if (!notification.is_read) {
+      try {
+        await markNotificationRead(notification.notification_id)
+        setNotifications((current) => current.map((item) => item.notification_id === notification.notification_id
+          ? { ...item, is_read: true }
+          : item))
+      } catch (error) {
+        setWorkspaceError(error instanceof Error ? error.message : 'Unable to mark notification as read.')
+        return
+      }
+    }
+    if (notification.project_id !== null) {
+      const project = projectList.find((item) => item.id === notification.project_id)
+      if (project) setActiveNav(project.name)
+    }
+    setNotificationPanelOpen(false)
+  }
+
+  async function markAllNotificationsAsRead() {
+    try {
+      await markAllNotificationsRead()
+      setNotifications((current) => current.map((notification) => ({ ...notification, is_read: true })))
+    } catch (error) {
+      setWorkspaceError(error instanceof Error ? error.message : 'Unable to mark notifications as read.')
+    }
+  }
 
   async function toggleTaskComplete(task: Task) {
     const status = task.status === 'Done' ? 'To do' : 'Done'
@@ -357,7 +476,44 @@ function App() {
               <input aria-label="Search tasks" placeholder="Search anything..." value={search} onChange={(event) => setSearch(event.target.value)} />
               <kbd>⌘ K</kbd>
             </label>
-            <button className="icon-button notification-button" aria-label="Notifications"><Bell size={18} /><span /></button>
+            <div className="notification-menu">
+              <button
+                className="icon-button notification-button"
+                aria-label={unreadNotificationCount ? `Notifications, ${unreadNotificationCount} unread` : 'Notifications'}
+                aria-expanded={notificationPanelOpen}
+                aria-controls="notification-panel"
+                onClick={() => setNotificationPanelOpen((open) => !open)}
+              >
+                <Bell size={18} />
+                {unreadNotificationCount > 0 && <span aria-hidden="true" />}
+              </button>
+              {notificationPanelOpen && (
+                <section className="notification-panel" id="notification-panel" aria-label="Notifications">
+                  <div className="notification-panel-heading">
+                    <div><h2>Notifications</h2><span>{unreadNotificationCount ? `${unreadNotificationCount} unread` : 'You’re all caught up'}</span></div>
+                    {unreadNotificationCount > 0 && <button onClick={() => void markAllNotificationsAsRead()}>Mark all read</button>}
+                  </div>
+                  <div className="notification-list">
+                    {notifications.map((notification) => (
+                      <button
+                        key={notification.notification_id}
+                        className={`notification-item ${notification.is_read ? '' : 'notification-unread'}`}
+                        onClick={() => void openNotification(notification)}
+                      >
+                        <span className={`notification-item-dot ${notification.is_read ? '' : 'notification-item-dot-unread'}`} />
+                        <span className="notification-item-content">
+                          <strong>{notification.title}</strong>
+                          <span>{notification.message}</span>
+                          <small>{notificationTime(notification.created_at)}</small>
+                        </span>
+                      </button>
+                    ))}
+                    {notifications.length === 0 && <p className="notification-empty">Project updates and upcoming deadlines will appear here.</p>}
+                  </div>
+                  <button className="notification-settings-link" onClick={() => { setActiveNav('Settings'); setNotificationPanelOpen(false) }}>Notification settings</button>
+                </section>
+              )}
+            </div>
             <button className="help-button"><CircleHelp size={17} /><span>Help</span></button>
           </div>
         </header>
@@ -369,9 +525,19 @@ function App() {
               <strong>Bring your Git context to Tailored</strong>
               <span>Connect your repository from VS Code and keep project details in sync.</span>
             </div>
-            <button type="button" className="extension-banner-action" disabled title="The VS Code extension is not available for download yet.">
-              Download for VS Code <span>Coming soon</span>
-            </button>
+            <div className="extension-banner-install">
+              <button type="button" className="extension-banner-action" disabled title="The VS Code extension is not available for download yet.">
+                Download for VS Code <span>Coming soon</span>
+              </button>
+              <div className="extension-banner-instructions">
+                <strong>Try the development version</strong>
+                <ol>
+                  <li>In the source checkout, open <code>vscode-extension</code> in VS Code.</li>
+                  <li>Press <kbd>F5</kbd> to launch the Extension Development Host.</li>
+                  <li>Use the Tailored Welcome page to sign in and link a Git repository.</li>
+                </ol>
+              </div>
+            </div>
           </aside>
           {workspaceError && <div className="workspace-error" role="alert">{workspaceError}</div>}
           {activeNav === 'Projects' ? (
@@ -395,10 +561,32 @@ function App() {
               <p>Deadline scheduling and calendar integrations aren’t available yet. Tasks with deadlines are listed in your workspace overview.</p>
             </section>
           ) : activeNav === 'Settings' ? (
-            <section className="calendar-placeholder">
-              <div className="eyebrow"><span className="eyebrow-dot" /> ACCOUNT</div>
-              <h1>Settings</h1>
-              <p>Signed in as {profile.email || profile.username}. Profile editing isn’t available yet.</p>
+            <section className="settings-page">
+              <header className="settings-page-heading">
+                <div className="eyebrow"><span className="eyebrow-dot" /> ACCOUNT</div>
+                <h1>Settings</h1>
+                <p>Signed in as {profile.email || profile.username}.</p>
+              </header>
+              <article className="panel notification-settings-panel">
+                <div className="notification-settings-heading">
+                  <span className="section-icon section-icon-blue"><Bell size={16} /></span>
+                  <div><h2>Notifications</h2><p>Choose which project updates should appear in your notification inbox.</p></div>
+                </div>
+                <div className="notification-settings-list">
+                  {notificationPreferenceOptions.map((option) => (
+                    <label className="notification-setting-row" key={option.id}>
+                      <span><strong>{option.title}</strong><small>{option.description}</small></span>
+                      <input
+                        type="checkbox"
+                        checked={notificationPreferences[option.id]}
+                        disabled={savingNotificationPreferences}
+                        onChange={(event) => void changeNotificationPreference(option.id, event.target.checked)}
+                      />
+                    </label>
+                  ))}
+                </div>
+                {notificationSettingsMessage && <p className="notification-settings-saved" role="status">{notificationSettingsMessage}</p>}
+              </article>
             </section>
           ) : projectList.some((project) => project.name === activeNav) ? (
             <ProjectWorkspace

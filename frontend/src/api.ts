@@ -39,6 +39,21 @@ export type ApiProjectMember = {
   is_owner: boolean
 }
 
+export type NotificationCategory = 'new_project_member' | 'task_status_changed' | 'task_deadline_soon'
+
+export type ApiNotification = {
+  notification_id: number
+  project_id: number | null
+  task_id: number | null
+  category: NotificationCategory
+  title: string
+  message: string
+  is_read: boolean
+  created_at: string
+}
+
+export type NotificationPreferences = Record<NotificationCategory, boolean>
+
 type TokenResponse = { token: string; refresh_token?: string }
 type SessionPayload = { username: string; password: string; email?: string; tech_stack?: string[] }
 
@@ -132,6 +147,35 @@ export async function authenticate(mode: 'login' | 'register', payload: SessionP
 
 export async function getProfile() {
   return apiRequest<UserProfile>('/api/users/profile')
+}
+
+export async function getNotifications() {
+  return apiRequest<ApiNotification[]>('/api/users/notifications')
+}
+
+export async function markNotificationRead(notificationId: number) {
+  return apiRequest<{ detail: string }>(`/api/users/notifications/${notificationId}/read`, {
+    method: 'PATCH',
+  })
+}
+
+export async function markAllNotificationsRead() {
+  return apiRequest<{ detail: string }>('/api/users/notifications/read-all', {
+    method: 'POST',
+  })
+}
+
+export async function getNotificationPreferences() {
+  return apiRequest<NotificationPreferences>('/api/users/notification-preferences')
+}
+
+export async function updateNotificationPreferences(
+  updates: Partial<NotificationPreferences>,
+) {
+  return apiRequest<NotificationPreferences>('/api/users/notification-preferences', {
+    method: 'PATCH',
+    body: JSON.stringify(updates),
+  })
 }
 
 export async function getProjects() {

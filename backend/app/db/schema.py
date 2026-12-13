@@ -35,6 +35,13 @@ users_table = Table('users', metadata,
                     Column('email', String(), nullable=True),
                     Column('tech_stack', JSON(), nullable=False, default=list,
                            server_default=text("'[]'")),
+                    Column(
+                        'notification_preferences',
+                        JSON(),
+                        nullable=False,
+                        default=dict,
+                        server_default=text("'{}'"),
+                    ),
                     Column('hashed_password', String(length=255), nullable=False),
                     UniqueConstraint('email', name='uq_users_email')
                     )
@@ -95,6 +102,22 @@ project_members_table = Table('project_members', metadata,
                                 name='uq_project_members_user_project'
                             )
                             )
+
+notifications_table = Table(
+    'notifications',
+    metadata,
+    Column('notification_id', Integer(), primary_key=True),
+    Column('user_id', ForeignKey('users.id', ondelete='CASCADE'), nullable=False),
+    Column('project_id', ForeignKey('projects.project_id', ondelete='CASCADE'), nullable=True),
+    Column('task_id', ForeignKey('tasks.task_id', ondelete='CASCADE'), nullable=True),
+    Column('category', String(), nullable=False),
+    Column('title', String(), nullable=False),
+    Column('message', String(), nullable=False),
+    Column('event_key', String(), nullable=False),
+    Column('is_read', Boolean(), nullable=False, default=False, server_default=text('false')),
+    Column('created_at', DateTime(), nullable=False, default=datetime.utcnow),
+    UniqueConstraint('user_id', 'event_key', name='uq_notifications_user_event'),
+)
 
 
 def init_db():
