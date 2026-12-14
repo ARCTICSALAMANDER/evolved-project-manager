@@ -24,7 +24,10 @@ function MyTasksPage({ tasks, onToggle }: { tasks: WorkspaceTask[]; onToggle: (t
         {tasks.map((task) => (
           <div className="my-task-row" key={`${task.project}-${task.id}`}>
             <button className={`task-check ${task.status === 'Done' ? 'checked' : ''}`} aria-label={task.status === 'Done' ? `Reopen ${task.title}` : `Complete ${task.title}`} onClick={() => onToggle(task.id)}>{task.status === 'Done' && <Check size={12} />}</button>
-            <div className="my-task-name"><strong className={task.status === 'Done' ? 'task-complete' : ''}>{task.title}</strong><small>{task.project}</small></div>
+            <div className="my-task-name">
+              <strong className={task.status === 'Done' ? 'task-complete' : ''}>{task.title}</strong>
+              <small className="my-task-project">PROJECT · {task.project}</small>
+            </div>
             <span className={`status-pill ${task.status === 'Done' ? 'done' : task.status === 'In progress' ? 'progress' : task.status === 'In review' ? 'review' : 'todo'}`}><span />{task.status}</span>
             <span className="my-task-due"><CalendarDays size={12} />{task.due}</span>
           </div>

@@ -42,6 +42,7 @@ import {
   markAllNotificationsRead,
   markNotificationRead,
   updateNotificationPreferences,
+  updateUserProfile,
   type ApiNotification,
   type ApiProject,
   type ApiTask,
@@ -185,6 +186,9 @@ function App() {
   const [notificationPanelOpen, setNotificationPanelOpen] = useState(false)
   const [savingNotificationPreferences, setSavingNotificationPreferences] = useState(false)
   const [notificationSettingsMessage, setNotificationSettingsMessage] = useState('')
+  const [savingProfile, setSavingProfile] = useState(false)
+  const [profileSettingsMessage, setProfileSettingsMessage] = useState('')
+  const [profileSettingsError, setProfileSettingsError] = useState('')
 
   async function loadWorkspace(user: UserProfile) {
     setProfile(user)
@@ -293,6 +297,39 @@ function App() {
       setWorkspaceError(error instanceof Error ? error.message : 'Unable to save notification preferences.')
     } finally {
       setSavingNotificationPreferences(false)
+    }
+  }
+
+  async function saveProfileSettings(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const formData = new FormData(event.currentTarget)
+    const username = String(formData.get('username') ?? '').trim()
+    const email = String(formData.get('email') ?? '').trim()
+    const techStack = String(formData.get('tech_stack') ?? '')
+      .split(',')
+      .map((skill) => skill.trim())
+      .filter(Boolean)
+    if (!username || !profile) return
+    setSavingProfile(true)
+    setProfileSettingsError('')
+    setProfileSettingsMessage('')
+    try {
+      await updateUserProfile({
+        new_username: username,
+        email: email || null,
+        tech_stack: techStack,
+      })
+      setProfile({
+        ...profile,
+        username,
+        email: email || null,
+        tech_stack: techStack,
+      })
+      setProfileSettingsMessage('Profile saved.')
+    } catch (error) {
+      setProfileSettingsError(error instanceof Error ? error.message : 'Unable to save profile settings.')
+    } finally {
+      setSavingProfile(false)
     }
   }
 
@@ -567,6 +604,28 @@ function App() {
                 <h1>Settings</h1>
                 <p>Signed in as {profile.email || profile.username}.</p>
               </header>
+              <article className="panel profile-settings-panel">
+                <div className="notification-settings-heading">
+                  <span className="section-icon section-icon-purple"><Users size={16} /></span>
+                  <div><h2>Profile</h2><p>Update your account details and team technology skills.</p></div>
+                </div>
+                <form className="profile-settings-form" key={profile.user_id} onSubmit={(event) => void saveProfileSettings(event)}>
+                  <label>Username
+                    <input name="username" defaultValue={profile.username} autoComplete="username" required />
+                  </label>
+                  <label>Email
+                    <input name="email" type="email" defaultValue={profile.email ?? ''} autoComplete="email" />
+                  </label>
+                  <label>Technology stack <small>Comma separated</small>
+                    <input name="tech_stack" defaultValue={profile.tech_stack.join(', ')} placeholder="React, Python, Figma" />
+                  </label>
+                  {profileSettingsError && <p className="profile-settings-error" role="alert">{profileSettingsError}</p>}
+                  {profileSettingsMessage && <p className="notification-settings-saved" role="status">{profileSettingsMessage}</p>}
+                  <button className="primary-button profile-settings-save" type="submit" disabled={savingProfile}>
+                    {savingProfile ? 'Saving…' : 'Save profile'}
+                  </button>
+                </form>
+              </article>
               <article className="panel notification-settings-panel">
                 <div className="notification-settings-heading">
                   <span className="section-icon section-icon-blue"><Bell size={16} /></span>

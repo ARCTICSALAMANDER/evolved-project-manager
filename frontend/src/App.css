@@ -1537,6 +1537,56 @@
   max-width: 760px;
 }
 
+.profile-settings-panel { padding: 17px; }
+
+.profile-settings-form {
+  display: grid;
+  gap: 11px;
+  margin-top: 15px;
+}
+
+.profile-settings-form > label {
+  display: grid;
+  gap: 5px;
+  color: #777481;
+  font-size: 9px;
+  font-weight: 600;
+}
+
+.profile-settings-form > label small {
+  display: inline;
+  color: #9996a3;
+  font-size: 8px;
+  font-weight: 400;
+}
+
+.profile-settings-form input {
+  width: 100%;
+  min-height: 34px;
+  box-sizing: border-box;
+  padding: 0 9px;
+  border: 1px solid #e8e6ed;
+  border-radius: 6px;
+  color: #45434e;
+  background: #fff;
+  font: inherit;
+  font-size: 9px;
+}
+
+.profile-settings-form input:focus {
+  border-color: #9078dc;
+  outline: 0;
+  box-shadow: 0 0 0 3px #9078dc20;
+}
+
+.profile-settings-error {
+  margin: 0;
+  color: #b94a48;
+  font-size: 8px;
+}
+
+.profile-settings-save { justify-self: start; }
+
 .settings-page-heading h1 {
   margin: 9px 0 5px;
   color: #292732;

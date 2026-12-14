@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import {
   ArrowLeft,
   Bot,
+  CalendarDays,
   Check,
   ChevronRight,
   CircleHelp,
@@ -51,6 +52,7 @@ type BoardTask = {
   status: Status
   assigneeId: number | null
   source: 'team' | 'assistant'
+  deadline: string | null
 }
 type PreviewTask = { id: number; title: string; description: string }
 type ShortcutId = 'assistant' | 'add-member' | 'manage-team' | 'settings'
@@ -91,6 +93,7 @@ function mapTask(task: ApiTask): BoardTask {
     status: task.status,
     assigneeId: task.task_executor,
     source: task.source,
+    deadline: task.deadline,
   }
 }
 
@@ -227,6 +230,17 @@ function ProjectWorkspace({
       onWorkspaceChanged()
     } catch (error) {
       setWorkspaceError(error instanceof Error ? error.message : 'Unable to assign task.')
+    }
+  }
+
+  async function updateTaskDeadline(taskId: number, date: string) {
+    const deadline = date ? `${date}T23:59:00` : null
+    try {
+      await updateProjectTask(projectId, taskId, { deadline })
+      setTasks((current) => current.map((task) => task.id === taskId ? { ...task, deadline } : task))
+      onWorkspaceChanged()
+    } catch (error) {
+      setWorkspaceError(error instanceof Error ? error.message : 'Unable to update task deadline.')
     }
   }
 
@@ -408,6 +422,20 @@ function ProjectWorkspace({
             {statusInfo.map((status) => <option value={status.id} key={status.id}>{status.label}</option>)}
           </select>
         </div>
+        {member && (
+          <label className="matrix-deadline-button" title={task.deadline ? 'Change task deadline' : 'Set task deadline'}>
+            <CalendarDays size={12} />
+            <span>{task.deadline
+              ? new Date(`${task.deadline.slice(0, 10)}T12:00:00`).toLocaleDateString()
+              : 'Set deadline'}</span>
+            <input
+              type="date"
+              aria-label={`Set deadline for ${task.title}`}
+              value={task.deadline?.slice(0, 10) ?? ''}
+              onChange={(event) => void updateTaskDeadline(task.id, event.target.value)}
+            />
+          </label>
+        )}
       </article>
     )
   }
@@ -507,7 +535,7 @@ function ProjectWorkspace({
           <div className="unassigned-list">
             {unassignedTasks.map((task) => (
               <article className="unassigned-task" key={task.id}>
-                <div className="unassigned-task-top"><span className={`idea-source ${task.source}`}>{task.source === 'assistant' ? <Sparkles size={11} /> : <Grip size={11} />}{task.source === 'assistant' ? 'AI suggestion' : 'Team idea'}</span><button className="icon-button" aria-label={`More options for ${task.title}`}><MoreHorizontal size={16} /></button></div>
+                <div className="unassigned-task-top"><span className={`idea-source ${task.source}`}>{task.source === 'assistant' ? <Sparkles size={11} /> : <Grip size={11} />}{task.source === 'assistant' ? 'AI suggestion' : 'Team idea'}</span></div>
                 <strong>{task.title}</strong><p>{task.description}</p>
                 <div className="unassigned-task-actions">
                   <select aria-label={`Assign ${task.title}`} value="" onChange={(event) => void assignTask(task.id, event.target.value)}>

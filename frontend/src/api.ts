@@ -149,6 +149,17 @@ export async function getProfile() {
   return apiRequest<UserProfile>('/api/users/profile')
 }
 
+export async function updateUserProfile(updates: {
+  new_username: string
+  email: string | null
+  tech_stack: string[]
+}) {
+  return apiRequest<string>('/api/users/update', {
+    method: 'PATCH',
+    body: JSON.stringify(updates),
+  })
+}
+
 export async function getNotifications() {
   return apiRequest<ApiNotification[]>('/api/users/notifications')
 }
@@ -245,6 +256,7 @@ export async function updateProjectTask(projectId: number, taskId: number, updat
   description: string
   status: ApiTaskStatus
   task_executor: number | null
+  deadline: string | null
 }>) {
   return apiRequest<string>(`/projects/${projectId}/tasks/${taskId}`, {
     method: 'PUT',

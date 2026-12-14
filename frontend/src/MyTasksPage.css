@@ -40,7 +40,18 @@
 .my-task-row > .task-check { position: static; grid-column: 1; grid-row: 1; }
 .my-task-name { display: grid; gap: 4px; grid-column: 1; grid-row: 1; padding-left: 24px; }
 .my-task-name > strong { overflow: hidden; color: #4b4954; font-size: 9px; font-weight: 550; text-overflow: ellipsis; white-space: nowrap; }
-.my-task-name > small { color: #9997a3; font-size: 8px; }
+.my-task-name > .my-task-project {
+  width: fit-content;
+  max-width: 100%;
+  overflow: hidden;
+  padding: 2px 5px;
+  border-radius: 4px;
+  color: #7658bd;
+  background: #f3effc;
+  font-size: 7px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .my-task-row > .status-pill { grid-column: 2; grid-row: 1; }
 .my-task-due { display: flex; align-items: center; gap: 5px; color: #92909d; font-size: 8px; grid-column: 3; grid-row: 1; }
 
