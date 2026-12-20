@@ -100,13 +100,9 @@ function publicRepositoryUrl(remoteUrl) {
   if (!['http:', 'https:', 'ssh:'].includes(url.protocol)) {
     throw new Error('The Git remote must use HTTP, HTTPS, or SSH.')
   }
-  url.protocol = url.protocol === 'ssh:' ? 'https:' : url.protocol
-  url.username = ''
-  url.password = ''
-  url.pathname = url.pathname.replace(/\.git$/, '').replace(/\/+$/, '')
-  url.search = ''
-  url.hash = ''
-  return url.toString().replace(/\/$/, '')
+  const protocol = url.protocol === 'ssh:' ? 'https:' : url.protocol
+  const pathname = url.pathname.replace(/\.git$/, '').replace(/\/+$/, '')
+  return `${protocol}//${url.host}${pathname}`
 }
 
 async function request(context, route, options = {}) {
@@ -572,4 +568,11 @@ function activate(context) {
 
 function deactivate() {}
 
-module.exports = { activate, deactivate }
+module.exports = {
+  activate,
+  deactivate,
+  validateApiUrl,
+  publicRepositoryUrl,
+  readGitContext,
+  COMMANDS,
+}

@@ -17,3 +17,12 @@ When activated, the extension opens a Welcome page with every command, a **Run**
 Passwords are sent only to the configured Tailored backend for authentication and are not persisted by the extension. Access and refresh tokens are kept in VS Code SecretStorage. The extension does not upload source files or diffs. The website's extension banner is informational only; its download button remains disabled until a packaged release is published.
 
 This scaffold uses the VS Code host's built-in `fetch` and the `git` executable available on `PATH`. Build/package publishing and automatic commit-event synchronization are not included yet.
+
+## Run tests
+
+The extension tests use Node's built-in test runner and need no additional packages:
+
+```powershell
+npm test
+npm run check
+```

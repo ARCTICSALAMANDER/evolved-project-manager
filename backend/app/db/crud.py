@@ -14,7 +14,40 @@ DEFAULT_NOTIFICATION_PREFERENCES = {
     "new_project_member": True,
     "task_status_changed": True,
     "task_deadline_soon": True,
+    "task_deadline_week_before": True,
+    "task_deadline_three_days_before": True,
 }
+
+
+def deadline_reminder_categories(
+    deadline: datetime.datetime,
+    now: datetime.datetime,
+    preferences: dict[str, bool] | None = None,
+) -> list[tuple[str, str, str]]:
+    remaining = deadline - now
+    reminders = []
+    if datetime.timedelta(days=6) < remaining <= datetime.timedelta(days=7):
+        reminders.append((
+            "task_deadline_week_before",
+            "Task deadline in about one week",
+            "about one week",
+        ))
+    if datetime.timedelta(days=2) < remaining <= datetime.timedelta(days=3):
+        reminders.append((
+            "task_deadline_three_days_before",
+            "Task deadline in about three days",
+            "about three days",
+        ))
+    if datetime.timedelta(0) <= remaining <= datetime.timedelta(hours=24):
+        reminders.append((
+            "task_deadline_soon",
+            "Task deadline coming up",
+            "24 hours",
+        ))
+    return [
+        reminder for reminder in reminders
+        if (preferences or {}).get(reminder[0], True)
+    ]
 
 
 async def get_notification_preferences(session: AsyncSession, user_id: int) -> dict:
@@ -102,7 +135,7 @@ async def create_project_notifications(
 
 async def create_upcoming_deadline_notifications(session: AsyncSession) -> None:
     now = datetime.datetime.now()
-    deadline_limit = now + datetime.timedelta(hours=24)
+    deadline_limit = now + datetime.timedelta(days=7)
     due_tasks = (
         await session.execute(
             select(
@@ -126,27 +159,28 @@ async def create_upcoming_deadline_notifications(session: AsyncSession) -> None:
     for task in due_tasks:
         recipient_id = task["task_executor"] or task["owner_id"]
         preferences = await get_notification_preferences(session, recipient_id)
-        if not preferences["task_deadline_soon"]:
-            continue
         deadline = task["deadline"].isoformat()
-        await session.execute(
-            postgresql_insert(notifications_table)
-            .values(
-                user_id=recipient_id,
-                project_id=task["project_id"],
-                task_id=task["task_id"],
-                category="task_deadline_soon",
-                title="Task deadline coming up",
-                message=f'{task["task_name"]} in {task["project_name"]} is due within 24 hours.',
-                event_key=f'deadline:{task["task_id"]}:{deadline}',
+        for category, title, lead_time in deadline_reminder_categories(
+            task["deadline"], now, preferences
+        ):
+            await session.execute(
+                postgresql_insert(notifications_table)
+                .values(
+                    user_id=recipient_id,
+                    project_id=task["project_id"],
+                    task_id=task["task_id"],
+                    category=category,
+                    title=title,
+                    message=f'{task["task_name"]} in {task["project_name"]} is due in {lead_time}.',
+                    event_key=f'deadline:{category}:{task["task_id"]}:{deadline}',
+                )
+                .on_conflict_do_nothing(
+                    index_elements=[
+                        notifications_table.c.user_id,
+                        notifications_table.c.event_key,
+                    ]
+                )
             )
-            .on_conflict_do_nothing(
-                index_elements=[
-                    notifications_table.c.user_id,
-                    notifications_table.c.event_key,
-                ]
-            )
-        )
 
 
 async def list_notifications(session: AsyncSession, user_id: int) -> list[dict]:
@@ -236,10 +270,19 @@ async def check_user_data(session: AsyncSession, username: str, password: str) -
 
     user_id, stored_hash = user_data
 
-    if bcrypt.checkpw(password.encode('utf-8'), stored_hash.encode('utf-8')):
+    if verify_password(password, stored_hash):
         return (True, user_id)
     else:
         return (False, 0)
+
+
+def verify_password(password: str, stored_hash: str | None) -> bool:
+    if not isinstance(stored_hash, str) or not stored_hash:
+        return False
+    try:
+        return bcrypt.checkpw(password.encode("utf-8"), stored_hash.encode("utf-8"))
+    except (TypeError, ValueError):
+        return False
 
 
 async def change_username(session: AsyncSession, user_id: int, new_username: str) -> tuple[int, str]:

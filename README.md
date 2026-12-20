@@ -132,4 +132,16 @@ evolved project manager/
 
 Профиль текущего пользователя доступен через `GET /api/users/profile` и обновляется через `PATCH /api/users/update` (поля `new_username`, `email`, `tech_stack`). Стек передается списком строк. Ссылка на репозиторий задается полем `repository_url`; API возвращает ее только владельцу проекта и его участникам. Статусы задач: `not_started`, `in_progress`, `review`, `completed`; ссылка на commit или pull request хранится в `commit_url`.
 
-Уведомления текущего пользователя: `GET /api/users/notifications`, `PATCH /api/users/notifications/{notification_id}/read`, `POST /api/users/notifications/read-all`. Настройки категорий доступны через `GET` и `PATCH /api/users/notification-preferences`.
+Уведомления текущего пользователя: `GET /api/users/notifications`, `PATCH /api/users/notifications/{notification_id}/read`, `POST /api/users/notifications/read-all`. Настройки категорий доступны через `GET` и `PATCH /api/users/notification-preferences`. Напоминания о дедлайнах создаются за неделю, за три дня и в течение последних 24 часов; недельное и трехдневное напоминания можно отключать независимо.
+
+### Проверка AI API и расширения
+AI API и обработка ответов Ollama проверяются командой из папки `backend`:
+```powershell
+python -m pytest test_ai_api.py -q
+```
+
+Тесты расширения VS Code и проверка синтаксиса запускаются из папки `vscode-extension`:
+```powershell
+npm test
+npm run check
+```

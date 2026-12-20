@@ -71,6 +71,8 @@ const defaultNotificationPreferences: NotificationPreferences = {
   new_project_member: true,
   task_status_changed: true,
   task_deadline_soon: true,
+  task_deadline_week_before: true,
+  task_deadline_three_days_before: true,
 }
 
 const notificationPreferenceOptions: {
@@ -90,8 +92,18 @@ const notificationPreferenceOptions: {
   },
   {
     id: 'task_deadline_soon',
-    title: 'Upcoming task deadlines',
-    description: 'When your task or an unassigned project task is due within 24 hours.',
+    title: 'Deadline reminder: 24 hours before',
+    description: 'A final reminder when your task or an unassigned project task is due within 24 hours.',
+  },
+  {
+    id: 'task_deadline_week_before',
+    title: 'Deadline reminder: one week before',
+    description: 'A reminder when a task is 6–7 days from its deadline.',
+  },
+  {
+    id: 'task_deadline_three_days_before',
+    title: 'Deadline reminder: three days before',
+    description: 'A separate reminder when a task is 2–3 days from its deadline.',
   },
 ]
 

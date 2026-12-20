@@ -39,7 +39,12 @@ export type ApiProjectMember = {
   is_owner: boolean
 }
 
-export type NotificationCategory = 'new_project_member' | 'task_status_changed' | 'task_deadline_soon'
+export type NotificationCategory =
+  | 'new_project_member'
+  | 'task_status_changed'
+  | 'task_deadline_soon'
+  | 'task_deadline_week_before'
+  | 'task_deadline_three_days_before'
 
 export type ApiNotification = {
   notification_id: number
